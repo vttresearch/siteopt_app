@@ -11,7 +11,6 @@ const props = defineProps({
 const emit = defineEmits(["confirm", "cancel"]);
 
 const name = ref("");
-const useExampleData = ref(false)
 const inputEl = ref(null);
 
 // Reset and autofocus when opened
@@ -31,14 +30,11 @@ function confirm() {
   // Return trimmed value; empty string is allowed if user confirms with nothing
   emit("confirm", {
     name: name.value.trim(),
-    exampleData: useExampleData.value,
   });
-  useExampleData.value = false  // Reset to default
 }
 
 function cancel() {
   emit("cancel", null);
-  useExampleData.value = false  // Reset to default
 }
 </script>
 
@@ -74,21 +70,14 @@ function cancel() {
         />
       </label>
 
-      <label class="mt-4 block text-sm text-zinc-600 dark:text-zinc-300">
-        Use example data
-        <input
-            type="checkbox"
-            v-model="useExampleData"
-        />
-      </label>
-
       <div class="mt-5 flex items-center justify-end gap-2">
         <button
           type="button"
-          class="inline-flex items-center rounded-md border border-transparent bg-blue-600 px-4 py-2 text-sm font-medium text-white shadow-sm transition hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
+          class="inline-flex items-center rounded-md border border-transparent bg-blue-600 px-4 py-2 text-sm font-medium text-white shadow-sm transition hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 disabled:opacity-30"
+          :disabled="name.trim() === ''"
           @click="confirm"
         >
-          OK
+          Ok
         </button>
         <button
           type="button"

@@ -11,10 +11,28 @@ export const useSettingStore = defineStore('settingsData', () => {
   const projectIndexUpdated = ref(null);
   const creatingProjectFolder = ref(false);
   const loadingProjects = ref(false);
-  const currentInputFiles = ref({})
+  const currentInputFiles = ref({});
   const backendAvailable = ref(false);
   const backendRetryAttempts = ref(0);
-  const executionInProgress = ref(false)
+  const executionInProgress = ref(false);
+  const validationInProgress = ref(false);
+
+  function reset() {
+    inputDataPath.value = null
+    projectPath.value = null
+    workFolders.value = []
+    activeProjectIndex.value = null
+    activeProjectName.value = ""
+    activeProjectPath.value = ""
+    projectIndexUpdated.value = null
+    creatingProjectFolder.value = false
+    loadingProjects.value = false
+    currentInputFiles.value = {}
+    backendAvailable.value = false
+    backendRetryAttempts.value = 0
+    executionInProgress.value = false
+    validationInProgress.value = false
+  }
 
   function setSettings(settings) {
     inputDataPath.value = settings["input_data_path"];
@@ -74,6 +92,8 @@ export const useSettingStore = defineStore('settingsData', () => {
     backendAvailable,
     backendRetryAttempts,
     executionInProgress,
+    validationInProgress,
+    reset,
     setSettings,
     setInputDataPath,
     setProjectPath,

@@ -9,9 +9,10 @@ import { postData, fetchResults, fetchScenarios } from "@/utils/functions.js";
 import { API_BASE } from "@/config.js";
 import BaseButton from "@/components/ui/BaseButton.vue";
 import AskNamePrompt from "@/components/AskNamePrompt.vue";
-import ConfirmPrompt from "@/components/ConfirmPrompt.vue";
 import ExecutionProgressBar from "@/components/ExecutionProgressBar.vue";
+import { useConfirmPrompt } from "@/composables/useConfirmPrompt.js";
 
+const { confirm } = useConfirmPrompt()
 const notify = useNotificationStore()
 const settingStore = useSettingStore()
 const taskStore = useTaskStore()
@@ -22,15 +23,8 @@ const executionFinished = ref(false)
 const converter = new AnsiToHtml();
 const outputEl = ref(null)
 const selectedScenarios = ref([])
-const showAddScenarioPrompt = ref(false)
-const confirmOpen = ref(false)
-const confirmPurgeOpen = ref(false)
-const confirmExecute = ref(false)
+const showAddScenarioPrompt = ref(false)  // Unused
 const itemToRemove = ref(null)
-const confirmMessage = ref("")
-const confirmPurgeMessage = ref("")
-const confirmExecuteMessage = ref("")
-const returnFocusEl = ref(null)
 const showLog = ref(true)
 let eventSource = null
 let shouldAutoScroll = true
@@ -83,7 +77,6 @@ watch(coloredOutput, async () => {
 watch(executionFinished, async (newExecutionFinished) => {
   if (newExecutionFinished) {
     console.log("Execution finished")
-    // TODO: Fix case if user changes the project while execution is in progress
     await fetchResults(settingStore.activeProjectName)
     await fetchScenarios(settingStore.activeProjectPath)
   }
@@ -105,16 +98,16 @@ function newScenarioNameIsValid(name) {
   return true
 }
 
-async function confirmAddScenario(n) {
+/*
+[Unreachable]. confirmAddScenario has been disabled until further development.
+*/
+async function confirmAddScenario(data) {
+  /*[Unreachable]. This operation has been disabled until further development.*/
   showAddScenarioPrompt.value = false
-  let name = n.trim()
-  if (name === "") {
-    return  // Clicked Ok with no name given
-  }
+  let name = data.name.trim()
   if (!newScenarioNameIsValid(name)) {
     return false
   }
-  console.log(`Adding scenario '${name}'`)
   scenarioStore.loadingScenarios = true
   const configs = {scenario_name: name, work_folder: settingStore.activeProjectPath}
   const response = await postData("add_scenario", configs, notify)
@@ -126,41 +119,35 @@ async function confirmAddScenario(n) {
   await fetchScenarios(settingStore.activeProjectPath)
 }
 
+/*
+[Unreachable]. cancelAddScenario has been disabled until further development.
+*/
 function cancelAddScenario() {
   showAddScenarioPrompt.value = false
 }
 
-function askRemoveScenario(scenario, triggerEl) {
-  itemToRemove.value = scenario
-  confirmMessage.value = `Are you sure you want to remove scenario ${scenario}? This cannot be undone.`
-  returnFocusEl.value = triggerEl  // so focus returns to the clicked trash icon
-  confirmOpen.value = true
-}
-
-function askPurgeOutputDb(triggerEl) {
-  confirmPurgeMessage.value = `Are you sure you want to purge the output database of ` +
-      `project ${settingStore.activeProjectName}? This cannot be undone.`
-  returnFocusEl.value = triggerEl  // so focus returns to the clicked trash icon
-  confirmPurgeOpen.value = true
-}
-
-function askExecuteSelected(triggerEl) {
-  if (execType.value === "Optimize full period") {
-  confirmExecuteMessage.value = `Are you sure want to execute project ${settingStore.activeProjectName} ` +
-      `with task Optimize full period? This might take hours and require a massive amount of RAM and computing power.`
-  returnFocusEl.value = triggerEl
-  confirmExecute.value = true
-  }
-  else {
-    executeSelected()
+/*
+[Unreachable]. confirmRemoveScenario has been disabled until further development.
+*/
+async function confirmRemoveScenario(scenario, triggerEl) {
+  const ok = await confirm({
+    title: "Remove scenario?",
+    message: `Are you sure you want to remove scenario ${scenario}?`,
+    confirmText: "Remove",
+    cancelText: "Cancel",
+    returnFocusEl: triggerEl,
+    variant: "info",
+  })
+  if (ok) {
+    itemToRemove.value = scenario
+    await removeScenario()
   }
 }
 
-async function confirmRemoveScenario() {
-  if (!itemToRemove.value) {
-    // user clicked cancel
-    return
-  }
+/*
+[Unreachable]. removeScenario has been disabled until further development.
+*/
+async function removeScenario() {
   selectedScenarios.value = selectedScenarios.value.filter(s => s !== itemToRemove.value)
   scenarioStore.loadingScenarios = true
   const configs = {scenario_name: itemToRemove.value, work_folder: settingStore.activeProjectPath}
@@ -175,20 +162,54 @@ async function confirmRemoveScenario() {
   itemToRemove.value = null
 }
 
-function clearExecutionInProgress() {
-  settingStore.executionInProgress = false
-  executionFinished.value = true
-  stopTimer()
+async function confirmPurgeOutputDb(triggerEl) {
+  const ok = await confirm({
+    title: "Purge Output Db?",
+    message: `Are you sure you want to purge the output database of ` +
+      `project ${settingStore.activeProjectName}? This cannot be undone.`,
+    confirmText: "Purge",
+    cancelText: "Cancel",
+    returnFocusEl: triggerEl,
+    variant: "warning",
+  })
+  if (ok) {
+    await purgeOutputDb()
+  }
 }
 
-function clearProgressBar() {
-  taskStore.clearSubtasks()
+async function purgeOutputDb() {
+  settingStore.executionInProgress = true
+  const configs = {
+    path: settingStore.activeProjectPath,
+  }
+  const response = await postData("purge_output_db", configs, notify)
+  if (!response.success) {
+    settingStore.executionInProgress = false
+    return
+  }
+  settingStore.executionInProgress = false
+  notify.show(`${response.data.msg}`, 5000, "info")
 }
-/* Returns true if selected execution task should have at least one scenario selected, false otherwise. */
-function execTypeNeedsScenario() {
-  return execType.value === "Optimize full period" ||
-      execType.value === "Optimize with representative periods" ||
-      execType.value === "Complete workflow"
+
+async function confirmExecuteSelected(triggerEl) {
+  if (execType.value === "Optimize full period") {
+    const ok = await confirm({
+      title: "Execute Optimize full period?",
+      message: `Are you sure want to execute project ${settingStore.activeProjectName} with ` +
+          `task Optimize full period? This might take hours and require a massive amount of ` +
+          `RAM and computing power.`,
+      confirmText: "I know what I'm doing",
+      cancelText: "Cancel",
+      returnFocusEl: triggerEl,
+      variant: "danger",
+    })
+    if (ok) {
+      await executeSelected()
+    } else return
+  }
+  else {
+    await executeSelected()
+  }
 }
 
 async function executeSelected() {
@@ -263,19 +284,21 @@ async function executeSelected() {
   };
 }
 
-async function purgeOutputDb() {
-  settingStore.executionInProgress = true
-  const configs = {
-    path: settingStore.activeProjectPath,
-  }
-  const response = await postData("purge_output_db", configs, notify)
-  if (!response.success) {
-    settingStore.executionInProgress = false
-    return
-  }
+function clearExecutionInProgress() {
   settingStore.executionInProgress = false
-  notify.show(`${response.data.msg}`, 5000, "info")
+  executionFinished.value = true
+  stopTimer()
+}
 
+function clearProgressBar() {
+  taskStore.clearSubtasks()
+}
+
+/* Returns true if selected execution task should have at least one scenario selected, false otherwise. */
+function execTypeNeedsScenario() {
+  return execType.value === "Optimize full period" ||
+      execType.value === "Optimize with representative periods" ||
+      execType.value === "Complete workflow"
 }
 
 function setCurrentTask(taskName) {
@@ -315,7 +338,7 @@ function stopTimer() {
 
   <div>
     <!-- Task selection buttons -->
-    <span class="text-gray-800 italic">Task to execute</span>
+    <span class="text-gray-800 italic">Select a task to execute</span>
     <div class="flex flex-wrap justify-start items-center gap-4 p-4">
       <BaseButton
           v-for="task in taskStore.tasks"
@@ -330,16 +353,7 @@ function stopTimer() {
     <!-- Scenarios -->
     <div>
       <div class="flex justify-start items-center gap-8">
-        <span class="pr-4 text-gray-800 italic">Scenarios</span>
-        <button
-            class="cursor-pointer flex items-center gap-1 justify-center text-white bg-blue-500 hover:bg-blue-700 rounded-md px-3 py-2 disabled:opacity-50"
-            type="button"
-            :disabled="scenarioStore.loadingScenarios || settingStore.executionInProgress"
-            @click="showAddScenarioPrompt = true">
-          <i v-if="scenarioStore.loadingScenarios" class="w-5 h-5 border-4 border-white border-t-transparent rounded-full animate-spin"></i>
-          <i v-else class="fa-solid fa-square-plus"></i>
-          <span>Add Scenario</span>
-        </button>
+        <span class="pr-4 text-gray-800 italic">Select scenario(s)</span>
       </div>
 
       <div class="flex flex-wrap justify-start items-center gap-4 p-4">
@@ -347,7 +361,7 @@ function stopTimer() {
           <div>Loading scenarios...</div>
         </template>
         <template v-else-if="scenarioStore.scenarios.length === 0">
-          <span>No scenarios found. Load default scenarios by running <i>Prepare input data</i>.</span>
+          <span>No scenarios found. Load available scenarios by running <i>Prepare input data</i>.</span>
         </template>
         <template v-else>
             <div v-for="(scenario, i) in scenarioStore.scenarios"
@@ -360,45 +374,10 @@ function stopTimer() {
                   :value="scenario"
                   v-model="selectedScenarios" />
               <label class=px-2 :for="`scenario-${i}`">{{ scenario }}</label>
-              <button
-                  v-if="scenario.toLowerCase()!=='base'"
-                  type="button"
-                  class="text-gray-400 hover:text-gray-700"
-                  :disabled="settingStore.executionInProgress"
-                  @click="askRemoveScenario(scenario, $event.currentTarget)">
-                <i class="fa-regular fa-trash-can"></i>
-              </button>
             </div>
         </template>
       </div>
 
-      <ConfirmPrompt
-          v-model="confirmOpen"
-          :title="'Remove scenario?'"
-          :message="confirmMessage"
-          :confirmText="'Remove'"
-          :cancelText="'Cancel'"
-          :returnFocusEl="returnFocusEl"
-          @confirm="confirmRemoveScenario"
-      />
-      <ConfirmPrompt
-          v-model="confirmPurgeOpen"
-          :title="'Purge Output Db?'"
-          :message="confirmPurgeMessage"
-          :confirmText="'Purge'"
-          :cancelText="'Cancel'"
-          :returnFocusEl="returnFocusEl"
-          @confirm="purgeOutputDb"
-      />
-      <ConfirmPrompt
-          v-model="confirmExecute"
-          :title="'Execute Optimize full period?'"
-          :message="confirmExecuteMessage"
-          :confirmText="`I know what I'm doing`"
-          :cancelText="'Cancel'"
-          :returnFocusEl="returnFocusEl"
-          @confirm="executeSelected"
-      />
       <AskNamePrompt
           :visible="showAddScenarioPrompt"
           title="Add New Scenario"
@@ -416,7 +395,7 @@ function stopTimer() {
           type="button"
           :disabled="!execType || settingStore.executionInProgress"
           title="Select a task to execute"
-          @click="askExecuteSelected">
+          @click="confirmExecuteSelected">
         <i class="fa-solid fa-play"></i>
         <span class="text-nowrap">Execute</span>
       </button>
@@ -425,7 +404,7 @@ function stopTimer() {
           type="button"
           :disabled="settingStore.executionInProgress"
           title="Remove everything in output database"
-          @click="askPurgeOutputDb">
+          @click="confirmPurgeOutputDb">
         <i class="fa-solid fa-play"></i>
         <span class="text-nowrap">Purge Output Db</span>
       </button>

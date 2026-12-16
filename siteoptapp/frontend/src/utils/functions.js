@@ -3,7 +3,10 @@ import { useSettingStore } from "@/stores/settingstore.js";
 import { useTableDataStore } from "@/stores/filedatastore.js";
 import { useResultStore } from "@/stores/resultstore.js";
 import { useScenarioStore } from "@/stores/scenariostore.js";
+import { useMetadataStore } from "@/stores/metadatastore.js";
+import { useValidationStore } from "@/stores/validationstore.js";
 import { API_BASE } from "@/config.js";
+import { summarizeEditorFileValidation } from "./dataEditorValidationSummary.js";
 
 
 /**
@@ -78,6 +81,34 @@ export async function uploadFile(data, notify) {
     return true
   } catch (err) {
     console.error(`Error posting ${data}:`, err);
+    return false
+  }
+}
+
+export async function uploadInputCsv(data, notify) {
+  const csrfToken = getCookie("csrftoken");
+  const url = `${API_BASE}api/upload_input_csv/`;
+  try {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'X-CSRFToken': csrfToken,
+      },
+      credentials: 'include',
+      body: data,
+    });
+    if (!response.ok) {
+      console.error("Invalid post:", await response.text());
+      return false
+    }
+    const r = await response.json();
+    if (!r.success) {
+      notify.show(`${r.error}`, 5000, "error");
+      return false
+    }
+    return r
+  } catch (err) {
+    console.error(`Error uploading input CSV:`, err);
     return false
   }
 }
@@ -411,7 +442,7 @@ export async function fetchFileContents(fname, fpath) {
   const dataStore = useTableDataStore()
   dataStore.clear()
   dataStore.toggleLoading()
-  const response = await postData("fetch_data", {full_path: fpath}, notify)
+  const response = await postData("fetch_data", { full_path: fpath }, notify)
   if (!response.success) {
     dataStore.toggleLoading()
     return
@@ -433,13 +464,68 @@ export async function fetchInputFiles(projectName) {
     notify.show("[FIXME] Fetching current input files failed. Project name missing.")
     return
   }
+  settingStore.validationInProgress = true
   const response = await getData(`fetch_current_input_folder/${projectName}`, notify)
   if (!response.success) {
     notify.show(`${response.error}`)
+    settingStore.validationInProgress = false
     return
   }
   const contents = response.data
   settingStore.setCurrentInputFiles(contents)
+  await refreshCurrentInputValidation(projectName, contents)
+  settingStore.validationInProgress = false
+}
+
+function buildCurrentInputFilePath(projectPath, categoryValue, fileName) {
+  const basePath = `${projectPath}/current_input`
+  return categoryValue
+    ? `${basePath}/${categoryValue}/${fileName}`
+    : `${basePath}/${fileName}`
+}
+
+async function fetchInputFileDataForValidation(fullPath, notify) {
+  const response = await postData("fetch_data", { full_path: fullPath }, notify)
+  if (!response?.success) return null
+  return response.data
+}
+
+async function refreshCurrentInputValidation(projectName, contents) {
+  const settingStore = useSettingStore()
+  const validationStore = useValidationStore()
+  const notify = useNotificationStore()
+  const projectPath = settingStore.activeProjectPath
+
+  if (!projectPath || settingStore.activeProjectName !== projectName) {
+    validationStore.setCachedSummariesByPath({})
+    return
+  }
+
+  const fileEntries = (contents ?? []).flatMap((category) =>
+    (category.options ?? []).map((option) => ({
+      categoryValue: category.value,
+      fileName: option.value,
+      fullPath: buildCurrentInputFilePath(projectPath, category.value, option.value),
+    })),
+  )
+
+  const results = await Promise.all(fileEntries.map(async (entry) => {
+    const fileData = await fetchInputFileDataForValidation(entry.fullPath, notify)
+    if (!fileData) {
+      return [entry.fullPath, { invalidCount: 0, filetype: null, sheets: {} }]
+    }
+
+    return [entry.fullPath, summarizeEditorFileValidation({
+      fileName: entry.fileName,
+      fileData,
+    })]
+  }))
+
+  if (settingStore.activeProjectName !== projectName) {
+    return
+  }
+
+  validationStore.setCachedSummariesByPath(Object.fromEntries(results))
 }
 
 /**
@@ -488,6 +574,91 @@ export async function fetchScenarios(projectPath) {
   scenarioStore.scenarios = response.data.scenarios || []
   scenarioStore.loadingScenarios = false
   return true
+}
+
+
+/**
+ * Fetches metadata from the given project path.
+ *
+ * @param {string} projectPath - Full project path.
+ * @param cacheOnly
+ *
+ */
+export async function fetchMetadata(projectPath, { cacheOnly = false } = {}) {
+  const metadataStore = useMetadataStore()
+  const notify = useNotificationStore()
+  metadataStore.loadingMetadata = true
+  const response = await postData(
+    'fetch_metadata',
+    { path: projectPath },
+    notify
+  )
+  metadataStore.loadingMetadata = false
+  if (!response.success) {
+    console.error(`fetching metadata for project ${projectPath} failed`)
+    return false
+  }
+  // normalize empty object → null
+  const metadata = response.data && Object.keys(response.data).length ? response.data : null
+  // only cache real metadata
+  if (metadata) {
+    metadataStore.cacheMetadata(metadata)
+  }
+  if (!cacheOnly) {
+    metadataStore.setMetadata(metadata)
+  }
+  return true
+}
+
+export async function saveMetadata(projectPath, metadata, { quiet = false } = {}) {
+  const metadataStore = useMetadataStore()
+  const notify = useNotificationStore()
+  const response = await postData(
+    "save_metadata",
+    { path: projectPath, metadata },
+    notify
+  )
+
+  if (!response?.success) {
+    if (!quiet) {
+      notify.show("Saving project metadata failed.", 5000, "error")
+    }
+    return false
+  }
+
+  const savedMetadata = response.data && Object.keys(response.data).length ? response.data : null
+  if (savedMetadata?.name) {
+    metadataStore.cacheMetadata(savedMetadata)
+    if (metadataStore.metadata?.name === savedMetadata.name) {
+      metadataStore.setMetadata(savedMetadata)
+    }
+  }
+
+  return true
+}
+
+
+/**
+ * Fetches metadata for all projects in tabs.
+ *
+ * @param {Array} paths - Project paths.
+ *
+ */
+export async function fetchMetadataBulk(paths) {
+  const metadataStore = useMetadataStore()
+  const notify = useNotificationStore()
+  metadataStore.loadingMetadata = true
+  try {
+    const res = await postData("fetch_metadata_bulk", { paths }, notify)
+    if (!res.success) return
+    for (const metadata of Object.values(res.data)) {
+      if (metadata) {
+        metadataStore.cacheMetadata(metadata)
+      }
+    }
+  } finally {
+    metadataStore.loadingMetadata = false
+  }
 }
 
 
@@ -558,4 +729,26 @@ function getCookie(name) {
     }
   }
   return cookieValue;
+}
+
+
+async function getMe() {
+  const url = `${API_BASE}api/me/`;
+  const res = await fetch(url, {
+    credentials: "include",
+  })
+  if (res.ok) {
+    const data = await res.json()
+    console.log("Logged in as", data.username)
+  } else {
+    console.log("Not logged in")
+  }
+}
+
+
+async function logout() {
+  const url = `${API_BASE}api/logout/`;
+  await fetch("http://localhost:8000/api/logout/", {
+    credentials: "include",
+  })
 }

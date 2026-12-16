@@ -1,13 +1,9 @@
 services:
-
-  backend-dev:
-    build:
-      context: .
-      dockerfile: Dockerfile.backend-dev
-    container_name: backend-dev
-    working_dir: /app
+  backend-prod:
+    image: registry.elexia.amct.pl/site_opt/backend-prod:0.2.5
+    container_name: backend-prod
     environment:
-      DJANGO_DEBUG: "True"
+      DJANGO_DEBUG: "False"
       ENABLE_AI_ASSISTANT: "True"
       PYTHONUNBUFFERED: "1"
       RUNNING_IN_CONTAINER: "True"
@@ -17,55 +13,70 @@ services:
       AI_ASSISTANT_OLLAMA_REQUEST_TIMEOUT: "1800"
       AI_ASSISTANT_OLLAMA_REUSE_SDK_SESSION: "true"
       # Julia threading control
+      DJANGO_SECRET_KEY: "verysecret"
+      DJANGO_ALLOWED_HOSTS: "localhost,127.0.0.1,backend-prod"
+      DJANGO_CSRF_TRUSTED_ORIGINS: "http://localhost"
       JULIA_NUM_THREADS: "4"
       OPENBLAS_NUM_THREADS: "1"
       OMP_NUM_THREADS: "1"
-      "MKL_NUM_THREADS": "1"
-      # Allocator tuning
+      MKL_NUM_THREADS: "1"
       JULIA_JEMALLOC_CONF: "background_thread:true,dirty_decay_ms:1000,muzzy_decay_ms:1000"
       MALLOC_ARENA_MAX: "2"
+      REDIS_URL: "redis://redis:6379/1"
+      DJANGO_SUPERUSER_USERNAME: "admin"
+      DJANGO_SUPERUSER_EMAIL: "admin@example.com"
+      DJANGO_SUPERUSER_PASSWORD: "change-me"
     volumes:
-      - .:/app
-      # Linux-only work directory (Docker named volume)
-      - siteopt_work:/app/work_container
-      # Mask frontend from backend
-      - type: tmpfs
-        target: /app/siteoptatpp/frontend
+      - prod_db:/var/lib/siteopt/db
+      - prod_work:/app/work_container
+      - prod_config:/app/_config
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     networks:
       - docker_network
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    depends_on:
+      redis:
+        condition: service_healthy
     command: >
       bash -lc "
         source /opt/venv/bin/activate &&
         python manage.py migrate &&
-        python manage.py runserver 0.0.0.0:8000
+        python manage.py create_superuser_if_missing &&
+        gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 1 --threads 1 --timeout 0 --graceful-timeout 0
       "
-    profiles: ["dev"]
+    restart: unless-stopped
 
-  frontend-dev:
-    image: node:22.15
-    container_name: frontend-dev
-    working_dir: /app
-    volumes:
-      - ./siteoptapp/frontend:/app:rw
-      - frontend_node_modules:/app/node_modules
+  frontend-prod:
+    image: registry.elexia.amct.pl/site_opt/frontend-prod:0.2.5
+    container_name: frontend-prod
     ports:
-      - "5173:5173"
-    environment:
-      NPM_CONFIG_CACHE: /root/.npm
-    command: /bin/sh -c "npm install && npm run dev"
+      - "127.0.0.1:80:80"
     networks:
       - docker_network
     depends_on:
-      - backend-dev
-    profiles: ["dev"]
+      - backend-prod
+    restart: unless-stopped
+
+  redis:
+    image: redis:7
+    container_name: redis
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:6379:6379" # Optional
+    networks:
+      - docker_network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
 
 volumes:
-  frontend_node_modules: {}
-  siteopt_work: {}
+  prod_db: {}
+  prod_work: {}
+  prod_config: {}
 
 networks:
   docker_network:

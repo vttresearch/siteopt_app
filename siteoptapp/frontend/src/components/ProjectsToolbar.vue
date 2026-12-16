@@ -1,26 +1,26 @@
 <script setup>
-import { ref, computed } from 'vue';
+import { ref } from 'vue';
 import BaseButton from "@/components/ui/BaseButton.vue";
 import Spinner from "@/components/Spinner.vue";
 import { useSettingStore } from "@/stores/settingstore.js";
 import { useNotificationStore } from "@/stores/notificationstore.js";
 import { useTableDataStore } from "@/stores/filedatastore.js";
 import { useTaskStore } from "@/stores/taskstore.js";
-import { fetchSettings, postData, fetchInputFiles, fetchScenarios } from "@/utils/functions.js";
-import AskNamePrompt from "@/components/AskNamePrompt.vue";
-import ConfirmPrompt from "@/components/ConfirmPrompt.vue";
+import { useMetadataStore } from "@/stores/metadatastore.js";
+import { fetchSettings, postData, fetchInputFiles, fetchScenarios, fetchMetadataBulk } from "@/utils/functions.js";
+import AskProjectNamePrompt from "@/components/AskProjectNamePrompt.vue";
+import { useConfirmPrompt } from "@/composables/useConfirmPrompt.js";
 
 const settingStore = useSettingStore()
 const notify = useNotificationStore()
 const dataStore = useTableDataStore()
 const taskStore = useTaskStore()
+const metadataStore = useMetadataStore()
 const restoreOpen = ref(false)
 const restoring = ref(false)
 const restoreCandidates = ref(null)
 const showMakeProjectPrompt = ref(false)
-const confirmOpen = ref(false)
-const deletePromptTitle = ref("")
-const deletePromptMessage = ref("")
+const { confirm } = useConfirmPrompt()
 const projectToDelete = ref({})
 
 /* Returns a boolean value whether the project tabs are disabled or not. */
@@ -34,7 +34,11 @@ function projectTabTitle(itemName) {
     return "Disabled until execution has finished"
   }
   if (itemName === settingStore.activeProjectName) {
-    return ""
+    const md = metadataStore.metadataByName[itemName]
+    if (md) {
+      // console.log(metadataStore.metadataByName[itemName])
+      return "model: " + md.model + "\nsiteopt_toolbox: " + md.siteopt_toolbox + "\nsiteopt_data: " + md.siteopt_data
+    }
   }
   return `Switch to project ${itemName}`
 }
@@ -79,25 +83,38 @@ async function workFolderNameTaken(name) {
   return retval
 }
 
-function cancelMakeProject() {
-  showMakeProjectPrompt.value = false
+async function confirmMakeProject() {
+  await dataStore.askSaveChanges(notify)
+  showMakeProjectPrompt.value=true
 }
 
-async function confirmMakeProject(n) {
+async function makeProject(data) {
   showMakeProjectPrompt.value = false
   restoreOpen.value = false
-  let name = n.name.trim()
+  let name = data.name.trim()
   if (!await validateWorkFolderName(name)) return
   settingStore.creatingProjectFolder = true
-  if (n.exampleData) {
-    await postMakeWorkFolder("work_folder_with_example_data", name)
+  if (data.projectType === "dokken") {
+    await postMakeWorkFolder("dokken", name)
+  }
+  else if (data.projectType === "dokken_light") {
+    await postMakeWorkFolder("dokken_light", name)
+  }
+  else if (data.projectType === "example") {
+    await postMakeWorkFolder("example", name)
   }
   else {
-    await postMakeWorkFolder("work_folder", name)
+    notify.show(`Unknown project type ${data.projectType}`, 5000, "info")
+    return
   }
   // Activate the last tab
   taskStore.clearAll()
   settingStore.setActiveProject(settingStore.workFolders.length -1)
+  await fetchMetadataBulk(settingStore.workFolders.map(project => project.path))
+}
+
+function cancelMakeProject() {
+  showMakeProjectPrompt.value = false
 }
 
 async function validateWorkFolderName(name) {
@@ -121,6 +138,8 @@ async function removeProjectFromTabs(name) {
   if (settingStore.executionInProgress && name === settingStore.activeProjectName) return
   restoreOpen.value = false  // Close recent projects list if open
   let changeActiveProject = settingStore.activeProjectName === name
+  if (changeActiveProject) await dataStore.askSaveChanges(notify)
+  await fetchMetadataBulk(settingStore.workFolders.map(project => project.path))
   const response = await postData("remove_work_folder", {"folder_name": name}, notify)
   if (response.success) {
     await fetchSettings()
@@ -141,12 +160,15 @@ async function removeProjectFromTabs(name) {
 }
 
 /* When project is switched by clicking a Tab. */
-function switchProject(i) {
+async function switchProject(i) {
+  await dataStore.askSaveChanges(notify)
   taskStore.clearAll()
   settingStore.setActiveProject(i)
 }
 
+/* Opens a project from the recent projects list. */
 async function restoreProject(c) {
+  await dataStore.askSaveChanges(notify)
   const response = await postData("add_existing_work_folder", {"name": c.name, "path": c.path}, notify)
   if (response.success) {
     taskStore.clearAll()
@@ -160,16 +182,19 @@ async function restoreProject(c) {
   }
 }
 
-function askDeleteProject(c) {
-  deletePromptTitle.value = `Delete Project ${c.name}?`
-  deletePromptMessage.value = `Are you sure you want to delete all files related to project ${c.name}?` +
-      " This operation cannot be undone."
-  projectToDelete.value = c
-  confirmOpen.value = true
-}
-
-function cancelDeleteProject() {
-  projectToDelete.value = {}
+async function confirmDeleteProject(c) {
+  const ok = await confirm({
+    title: `Delete Project ${c.name}?`,
+    message: `Are you sure you want to delete all files related to project ${c.name}?` +
+        " This operation cannot be undone.",
+    confirmText: "Delete",
+    cancelText: "Cancel",
+    variant: "danger",
+  })
+  if (ok) {
+    projectToDelete.value = c
+    await deleteProject()
+  }
 }
 
 async function deleteProject() {
@@ -201,8 +226,8 @@ async function openRestoreMenu() {
   }
 }
 
-async function postMakeWorkFolder(pathKey, projectName) {
-  const response = await postData("make_work_folder", {[pathKey]: projectName}, notify)
+async function postMakeWorkFolder(projectType, projectName) {
+  const response = await postData("make_work_folder", {[projectType]: projectName}, notify)
   if (!response.success) {
     settingStore.creatingProjectFolder = false
     return
@@ -215,6 +240,41 @@ async function postMakeWorkFolder(pathKey, projectName) {
   // Fetch scenarios even though there aren't any in new projects but maybe there will be in the future
   await fetchScenarios(settingStore.activeProjectPath)
   notify.show(`New project ${projectName} created`, 2000, "info")
+}
+
+/* Shows icons only for the project this metadata belongs to */
+const projectTypeIcon = (projectName) => {
+  const metadata = metadataStore.metadataByName[projectName]
+  if (!metadata?.model) return null
+  switch (metadata.model) {
+    case 'dokken':
+      return 'fa-brands fa-square-deskpro'
+    case 'dokken_light':
+      return 'fa-solid fa-dharmachakra'
+    case 'example':
+      return 'fa-solid fa-dumpster-fire'
+    default:
+      return null
+  }
+}
+function copyMetadataToClipboard(itemName) {
+  if (itemName === settingStore.activeProjectName) {
+    const md = metadataStore.metadataByName[itemName]
+    if (md) {
+      const result = Object.entries(md).map(([key, value]) => `${key}: ${value}`).join('\n')
+      console.log(result)
+      copyToClipboard(result)
+      notify.show(`${itemName} metadata copied to clipboard`, 5000, "info")
+    }
+  }
+}
+async function copyToClipboard(text) {
+  try {
+    await navigator.clipboard.writeText(text)
+
+  } catch (err) {
+    console.error('Failed to copy', err)
+  }
 }
 </script>
 
@@ -230,7 +290,11 @@ async function postMakeWorkFolder(pathKey, projectName) {
             class="px-4 py-2 rounded-t-md font-medium transition-colors"
             :class="item.name === settingStore.activeProjectName ? 'bg-white text-blue-600 border border-b-0 border-gray-300 -mb-px' : checkIfDisabled(item.name) ? 'bg-gray-200 text-gray-400': 'text-gray-600 hover:bg-white/70 cursor-pointer'"
             :title="projectTabTitle(item.name)"
-            @click="switchProject(i)">
+            @click="switchProject(i)"
+            @contextmenu.prevent="copyMetadataToClipboard(item.name)">
+          <span v-if="projectTypeIcon(item.name)" class="pr-2">
+            <i :class="projectTypeIcon(item.name)"></i>
+          </span>
           {{ item.name }}
           <span
               class="cursor-pointer rounded-md ml-3 p-1"
@@ -252,7 +316,7 @@ async function postMakeWorkFolder(pathKey, projectName) {
           class="flex items-center gap-1 justify-center text-nowrap text-white bg-blue-500 hover:bg-blue-700 rounded-md disabled:opacity-50 px-2 py-2 cursor-pointer"
           type="button"
           :disabled="settingStore.creatingProjectFolder || settingStore.executionInProgress"
-          @click="showMakeProjectPrompt=true">
+          @click="confirmMakeProject">
         <i v-if="settingStore.creatingProjectFolder" class="w-5 h-5 border-4 border-white border-t-transparent rounded-full animate-spin"></i>
         <i v-else class="fa-solid fa-square-plus"></i>
         <span>New project</span>
@@ -298,7 +362,7 @@ async function postMakeWorkFolder(pathKey, projectName) {
               <button
                   class="px-1 py-1 text-white rounded border border-b-0 border-gray-400 bg-red-500 hover:bg-red-700"
                   :title="`Delete ${c.name}`"
-                  @click="askDeleteProject(c)">
+                  @click="confirmDeleteProject(c)">
                 <i class="fa-regular fa-trash-can"></i>
               </button>
             </div>
@@ -312,22 +376,12 @@ async function postMakeWorkFolder(pathKey, projectName) {
     <Spinner message="Loading..." class="col-span-1 md:col-span-3" />
   </div>
 
-  <ConfirmPrompt
-    v-model="confirmOpen"
-    :title="deletePromptTitle"
-    :message="deletePromptMessage"
-    :confirmText="'Delete'"
-    :cancelText="'Cancel'"
-    @confirm="deleteProject"
-    @cancel="cancelDeleteProject"
-  />
-
-  <AskNamePrompt
+  <AskProjectNamePrompt
       :visible="showMakeProjectPrompt"
-      title="Create SiteOpt Project"
+      title="Create Project"
       message="Project name"
       placeholderText="Enter project name…"
-      @confirm="confirmMakeProject"
+      @confirm="makeProject"
       @cancel="cancelMakeProject"
   />
 </template>

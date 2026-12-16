@@ -1,11 +1,14 @@
+import datetime
 import os
 import sys
 import json
 import csv
+import io
 import shutil
 import uuid
 import subprocess
 import time
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import openpyxl
@@ -13,15 +16,19 @@ import spinedb_api.exception
 from openpyxl.utils import range_boundaries
 from spinedb_api import DatabaseMapping, purge, helpers
 from django.http import JsonResponse, StreamingHttpResponse
-from django.views.decorators.csrf import csrf_protect, ensure_csrf_cookie
+from django.views.decorators.csrf import csrf_protect, ensure_csrf_cookie, csrf_exempt
 from django.conf import settings
 from django.core.cache import cache
+from django.contrib.auth import authenticate, login, logout
+from django.contrib.auth.decorators import login_required
+from django.contrib.auth.models import User
 
 
 IN_CONTAINER = os.environ.get("RUNNING_IN_CONTAINER", False)
 WORK_DIR = "work_container" if IN_CONTAINER else "work"
 CONFIG_FILE = "config.json"
-INPUT_DATA_DIR = (Path(settings.BASE_DIR) / "siteopt_data").resolve()
+DOKKEN_DATA_DIR = (Path(settings.BASE_DIR) / "siteopt_data" / "dokken").resolve()
+DOKKEN_LIGHT_DATA_DIR = (Path(settings.BASE_DIR) / "siteopt_data" / "dokken_light").resolve()
 EXAMPLE_INPUT_DATA_DIR = (Path(settings.BASE_DIR) / "siteopt_toolbox" / "example_data").resolve()
 PROJECT_DATA_DIR = (Path(settings.BASE_DIR) / "siteopt_toolbox").resolve()
 SERVER_CONFIG_PATH = Path(os.environ.get("SPINE_SERVER_CONFIG", Path(settings.BASE_DIR) / "server_config.txt")).resolve()
@@ -31,6 +38,8 @@ PYTHON_EXECUTABLE = sys.executable
 INPUT_DATA_SQLITE_FILE = Path(".spinetoolbox", "items", "input_data", "elexia_input.sqlite")
 OUTPUT_DB_SQLITE_FILE = Path(".spinetoolbox", "items", "output_db", "output db.sqlite")
 _MOD_SCRIPT_NAME = "mod_script.py"
+METADATA_FILENAME = "meta.txt"
+HEARTBEAT_INTERVAL = 15  # seconds (10–15 is ideal)
 
 
 class ClientConfigData(dict):
@@ -39,8 +48,16 @@ class ClientConfigData(dict):
         self.config_path = config_path
 
 
-def get_input_data_path() -> str:
-    return str(INPUT_DATA_DIR)
+# def get_input_data_path() -> str:
+#     return str(INPUT_DATA_DIR)
+
+
+def get_dokken_data_path() -> str:
+    return str(DOKKEN_DATA_DIR)
+
+
+def get_dokken_light_data_path() -> str:
+    return str(DOKKEN_LIGHT_DATA_DIR)
 
 
 def get_example_input_data_path() -> str:
@@ -52,13 +69,61 @@ def get_project_data_path() -> str:
 
 
 def get_config_file_dir(client_id) -> Path:
-    return (CONFIG_ROOT / str(client_id)[0:6]).resolve()
+    return (CONFIG_ROOT / client_id).resolve()
 
 
 def get_client_work_root(client_id: str) -> str:
     """Root directory containing all work folders for this client.
     Must be a path that BOTH backend and spine_engine containers can access."""
-    return str((WORK_ROOT / str(client_id)[0:6]).resolve())
+    return str((WORK_ROOT / client_id).resolve())
+
+
+@csrf_exempt
+def login_view(request):
+    if request.method != "POST":
+        return JsonResponse({"error": "POST only"}, status=405)
+    data = json.loads(request.body)
+    user = authenticate(
+        request,
+        username=data.get("username"),
+        password=data.get("password"),
+    )
+    if user is None:
+        return JsonResponse({"error": "Invalid credentials"}, status=401)
+    login(request, user)
+    return JsonResponse({"ok": True})
+
+
+def logout_view(request):
+    logout(request)
+    return JsonResponse({"ok": True})
+
+
+def me_view(request):
+    if not request.user.is_authenticated:
+        return JsonResponse({"authenticated": False}, status=401)
+    return JsonResponse({
+        "authenticated": True,
+        "username": request.user.username,
+    })
+
+
+def users(request):
+    userss = list(User.objects.values_list("username", flat=True))
+    return JsonResponse({"users": userss})
+
+
+@csrf_exempt
+def register_user(request):
+    data = json.loads(request.body)
+    username = data.get("username")
+    password = data.get("password")
+    if not username or not password:
+        return JsonResponse({"error": "Missing fields"}, status=400)
+    if User.objects.filter(username=username).exists():
+        return JsonResponse({"error": "Username already exists"}, status=400)
+    User.objects.create_user(username=username, password=password)
+    return JsonResponse({"ok": True})
 
 
 def list_results(project_path):
@@ -105,13 +170,9 @@ def health_check(request):
     return JsonResponse({"status": "ok"})
 
 
+@login_required
 def settings(request):
-    client_id = request.COOKIES.get("client_id") or request.headers.get("X-Client-ID")
-    print(f"Client {client_id} retrieving settings")
-    new_client = False
-    if not client_id:
-        client_id = uuid.uuid4()
-        new_client = True
+    client_id = request.user.username
     client_config = get_client_config(client_id)
     work_root = get_client_work_root(client_id)
     active_work_folders = {}
@@ -121,11 +182,8 @@ def settings(request):
         if value.startswith(work_root):
             active_work_folders[key] = value
     client_config["work_folders"] = active_work_folders
-    print(f"client_config work_folders:{client_config['work_folders']}")
+    print(f"[{client_id}] projects:{client_config['work_folders']}")
     response = JsonResponse({"success": True, "data": {"client_id": client_id, "configs": client_config}})
-    if new_client:
-        # httponly=False makes sure that we can access it from JavaScript
-        response.set_cookie("client_id", client_id, httponly=False, samesite="Lax", max_age=31536000)  # 1 year
     return response
 
 
@@ -280,10 +338,77 @@ def delete_project(client_id, path):
     return JsonResponse({"success": True, "data": {}})
 
 
+def delete_result_folder(client_id, project_path, run):
+    """Removes given result run folder and it's contents."""
+    p = Path(project_path) / ".spinetoolbox" / "items" / "extract_results" / "output" / Path(run)
+    print(f"Removing path: {p}")
+    if not p.exists():
+        return JsonResponse({"success": False, "error": f"Removing results failed. Path {p} doesn't exist"})
+    try:
+        shutil.rmtree(p)
+    except OSError as e:
+        return JsonResponse({"success": False, "error": f"Deleting result folder {p} failed. [OSError]: {e}"})
+    return JsonResponse({"success": True, "data": {}})
+
+
+def read_metadata(path):
+    mp = os.path.join(path, METADATA_FILENAME)
+    if not os.path.isfile(mp):
+        return {}
+    try:
+        with open(mp, "r") as f:
+            try:
+                d = json.load(f)
+            except json.JSONDecodeError as jde:
+                print(f"[JSONDecodeError] reading file: {mp}: {jde}")
+                return {}
+    except OSError as e:
+        print(f"[OSError] reading file: {mp}: {e}")
+        return {}
+    return d
+
+
+def fetch_metadata(client_id, path):
+    d = read_metadata(path)
+    return JsonResponse({"success": True, "data": d})
+
+
+def fetch_metadata_bulk(client_id, paths):
+    d = dict()
+    for path in paths:
+        d[path] = read_metadata(path)
+    return JsonResponse({"success": True, "data": d})
+
+
+def save_metadata(client_id, path, metadata):
+    if not path:
+        return {"success": False, "error": "Missing project path."}
+    if not isinstance(metadata, dict):
+        return {"success": False, "error": "Metadata payload must be an object."}
+
+    config_fpath = get_config_file_dir(client_id) / CONFIG_FILE
+    if not is_path_inside_any_work_folder(str(config_fpath), path):
+        return {"success": False, "error": "Refusing to write metadata outside work folders."}
+
+    if not os.path.isdir(path):
+        return {"success": False, "error": f"Project path does not exist: {path}"}
+
+    meta_path = os.path.join(path, METADATA_FILENAME)
+    try:
+        with open(meta_path, "w", encoding="utf-8") as fh:
+            json.dump(metadata, fh, ensure_ascii=False, indent=2)
+            fh.write("\n")
+    except OSError as e:
+        return {"success": False, "error": f"[OSError] writing metadata file {meta_path}: {e}"}
+
+    return {"success": True, "data": metadata}
+
+
+@login_required
 @csrf_protect
 def upload_and_replace(request):
     """Receives a file uploaded from the browser and replaces the current file."""
-    client_id = request.COOKIES.get("client_id") or request.headers.get("X-Client-ID")
+    client_id = request.user.username
     file_data = request.FILES.get("file")
     file_path = request.POST.get("fpath")
     print(f"Replacing file :{file_path}")
@@ -303,6 +428,89 @@ def upload_and_replace(request):
     return JsonResponse({"success": True, "data": {}})
 
 
+def _validate_time_value_csv_bytes(content):
+    try:
+        text = content.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return {"success": False, "error": "CSV must be UTF-8 encoded."}
+
+    reader = csv.reader(io.StringIO(text))
+    rows = [row for row in reader if any(str(cell).strip() for cell in row)]
+
+    if len(rows) < 2:
+        return {"success": False, "error": "CSV must contain a header and at least one data row."}
+
+    header = [cell.strip().lower() for cell in rows[0]]
+    if header != ["time", "value"]:
+        return {"success": False, "error": "CSV header must be exactly: time,value"}
+
+    for row_number, row in enumerate(rows[1:], start=2):
+        if len(row) != 2:
+            return {"success": False, "error": f"CSV row {row_number} must contain exactly time and value."}
+        if not row[0].strip():
+            return {"success": False, "error": f"CSV row {row_number} has empty time."}
+        try:
+            float(row[1])
+        except ValueError:
+            return {"success": False, "error": f"CSV row {row_number} value must be numeric."}
+
+    return {"success": True}
+
+
+@login_required
+@csrf_protect
+def upload_input_csv(request):
+    """Adds a time,value CSV file to a project's current_input folder."""
+    client_id = request.user.username
+    file_data = request.FILES.get("file")
+    project_name = request.POST.get("project_name")
+    category = request.POST.get("category", "")
+
+    if not file_data:
+        return JsonResponse({"success": False, "error": "Missing CSV file."})
+    if not project_name:
+        return JsonResponse({"success": False, "error": "Missing project name."})
+
+    filename = os.path.basename(file_data.name)
+    if filename != file_data.name or not filename.lower().endswith(".csv"):
+        return JsonResponse({"success": False, "error": "Only plain .csv file names are allowed."})
+
+    config_d = get_client_config(client_id)
+    project_path = config_d.get("work_folders", {}).get(project_name)
+    if not project_path:
+        return JsonResponse({"success": False, "error": f"Unknown project: {project_name}"})
+
+    current_input_dir = (Path(project_path) / "current_input").resolve()
+    destination_dir = (current_input_dir / category).resolve()
+
+    try:
+        if os.path.commonpath([str(destination_dir), str(current_input_dir)]) != str(current_input_dir):
+            return JsonResponse({"success": False, "error": "Invalid input data folder."})
+    except ValueError:
+        return JsonResponse({"success": False, "error": "Invalid input data folder."})
+
+    if not destination_dir.exists() or not destination_dir.is_dir():
+        return JsonResponse({"success": False, "error": f"Input data folder does not exist: {category or 'Basic'}"})
+
+    destination = destination_dir / filename
+    if destination.exists():
+        return JsonResponse({"success": False, "error": f"File already exists: {filename}"})
+
+    content = file_data.read()
+    validation = _validate_time_value_csv_bytes(content)
+    if not validation["success"]:
+        return JsonResponse(validation)
+
+    try:
+        with open(destination, "wb") as fp:
+            fp.write(content)
+    except OSError as e:
+        return JsonResponse({"success": False, "error": f"[OSError] when uploading CSV {filename}: {e}"})
+
+    return JsonResponse({"success": True, "data": {"filename": filename, "folder": category}})
+
+
+@login_required
 @csrf_protect
 def post(request, action):
     """Handles data posted by the frontend.
@@ -310,17 +518,12 @@ def post(request, action):
     'credentials: 'include'.
     Note: @csrf_protect decorator is needed for views that modify data (POST, PUT, DELETE)
     """
-    client_id = request.COOKIES.get("client_id") or request.headers.get("X-Client-ID")
+    client_id = request.user.username
     js = json.loads(request.body.decode("utf-8"))  # dict
     data = js["data"]
     if action == "make_work_folder":
-        if "work_folder_with_example_data" in data.keys():
-            print(f"[{client_id}] creating SiteOpt project with example data")
-            json_response = make_work_folder(client_id, data["work_folder_with_example_data"], use_example_data=True)
-        else:
-            print(f"[{client_id}] creating SiteOpt project")
-            json_response = make_work_folder(client_id, data["work_folder"])
-        return JsonResponse(json_response)
+        response = make_work_folder(client_id, data)
+        return JsonResponse(response)
     elif action == "fetch_data":
         print(f"[{client_id}] fetching {data['full_path']}")
         response = fetch_data(data["full_path"])
@@ -368,10 +571,24 @@ def post(request, action):
         print(f"Deleting project {data['name']} path {data['path']}")
         response = delete_project(client_id, data["path"])
         return response
+    elif action == "delete_result_folder":
+        response = delete_result_folder(client_id, data["path"], data["run"])
+        return response
     elif action == "purge_output_db":
         print(f"Purging output db for project {data['path']}")
         response = purge_output_db(client_id, data["path"])
         return response
+    elif action == "fetch_metadata":
+        print(f"Fetching metadata for project {data['path']}")
+        response = fetch_metadata(client_id, data["path"])
+        return response
+    elif action == "fetch_metadata_bulk":
+        print(f"Fetching metadata from paths: {data['paths']}")
+        response = fetch_metadata_bulk(client_id, data["paths"])
+        return response
+    elif action == "save_metadata":
+        print(f"Saving metadata for project {data['path']}")
+        return JsonResponse(save_metadata(client_id, data["path"], data["metadata"]))
     else:
         print(f"Unknown action: {action}")
         return JsonResponse({"success": False, "error": f"No handler for action {action}"})
@@ -399,92 +616,188 @@ def prepare_execution(client_id, data):
 def execute(request, job_id):
 
     def event_stream():
-        timeout = 5
-        start = time.time()
-        job = cache.get(job_id)
-        while not job and time.time() - start < timeout:
-            time.sleep(0.1)
-            job = cache.get(job_id)
-        if not job:
-            cache.delete(job_id)
-            yield f"event: error\ndata: Execution failed. Job {job_id} not ready after {timeout}s.\n\n"
-            return
-        ppath = job["path"]
-        items_to_execute = job["exec_items"]
-        exec_locally = job["local"]
-        project_path = Path(ppath).resolve()
-        scenarios = job["scenarios"]
-        temp_dir, script_path = _make_solve_model_mod_script(scenarios)
-        print(f"Executing project {project_path} with scenarios {scenarios}")
-        # Check that server config file exists if executing remotely.
-        # TODO: These should be included in the execute request
-        if not exec_locally and not SERVER_CONFIG_PATH.exists():
-            cache.delete(job_id)
-            yield (f"event: error\ndata: Execution failed. Config file "
-                   f"(server_config.txt) for remote execution missing: {SERVER_CONFIG_PATH}\n\n")
-            return
-        if exec_locally:
-            args = [
-                PYTHON_EXECUTABLE,
-                "-u", "-m",
-                "spinetoolbox",
-                "--mod-script",
-                str(script_path),
-                "--execute-only",
-                str(project_path),
-            ]
-        else:
-            args = [
-                PYTHON_EXECUTABLE,
-                "-u", "-m",
-                "spinetoolbox",
-                "--execute-only",
-                "--execute-remotely", str(SERVER_CONFIG_PATH),
-                str(project_path),
-            ]
-        item_args = [] if not items_to_execute else ["-s"] + items_to_execute
-        if item_args:
-            args += item_args
+        proc = None
+        last_sent = time.time()
         try:
-            proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-            for line in iter(proc.stdout.readline, b""):
-                line = line.decode("utf-8", "replace").strip()
-                if line.startswith("Executing") and line.endswith("finished"):
-                    # This intercepts the 'Executing ... finished' output line and sends an event instead
-                    parsed_line = line.removeprefix("Executing").removesuffix("finished").strip()
-                    # Strip project item type
-                    parsed_line = parsed_line.removeprefix("Data Connection ")
-                    parsed_line = parsed_line.removeprefix("Tool ")
-                    parsed_line = parsed_line.removeprefix("Importer ")
-                    parsed_line = parsed_line.removeprefix("Data Store ")
-                    parsed_line = parsed_line.removeprefix("Merger ")
-                    yield f"event: item_finished\ndata: {parsed_line}\n\n"
-                elif line.startswith("Executing") and line.endswith("failed"):
-                    # This intercepts the 'Executing ... failed' output line and sends an event instead
-                    parsed_line = line.removeprefix("Executing").removesuffix("failed").strip()
-                    # Strip project item type
-                    parsed_line = parsed_line.removeprefix("Data Connection ")
-                    parsed_line = parsed_line.removeprefix("Tool ")
-                    parsed_line = parsed_line.removeprefix("Importer ")
-                    parsed_line = parsed_line.removeprefix("Data Store ")
-                    parsed_line = parsed_line.removeprefix("Merger ")
-                    yield f"event: item_failed\ndata: {parsed_line}\n\n"
+            timeout = 5
+            start = time.time()
+            job = cache.get(job_id)
+            while not job and time.time() - start < timeout:
+                time.sleep(0.1)
+                job = cache.get(job_id)
+            if not job:
+                cache.delete(job_id)
+                yield f"event: error\ndata: Job {job_id} not ready after {timeout}s\n\n"
+                return
+            project_path = Path(job["path"]).resolve()
+            scenarios = job["scenarios"]
+            items_to_execute = job["exec_items"]
+            exec_locally = job["local"]
+            temp_dir, script_path = _make_solve_model_mod_script(scenarios)
+            if exec_locally:
+                args = [
+                    PYTHON_EXECUTABLE,
+                    "-u", "-m", "spinetoolbox",
+                    "--mod-script", str(script_path),
+                    "--execute-only", str(project_path),
+                ]
+            else:
+                if not SERVER_CONFIG_PATH.exists():
+                    cache.delete(job_id)
+                    yield f"event: error\ndata: server_config.txt missing\n\n"
+                    return
+                args = [
+                    PYTHON_EXECUTABLE,
+                    "-u", "-m", "spinetoolbox",
+                    "--execute-only",
+                    "--execute-remotely", str(SERVER_CONFIG_PATH),
+                    str(project_path),
+                ]
+            if items_to_execute:
+                args += ["-s"] + items_to_execute
+            proc = subprocess.Popen(
+                args,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                bufsize=1,
+            )
+            while True:
+                line = proc.stdout.readline()
+                if line:
+                    line = line.rstrip()
+                    last_sent = time.time()  # Reset heartbeat timer
+                    if line.startswith("Executing") and line.endswith("finished"):
+                        # This intercepts the 'Executing ... finished' output line and sends an event instead
+                        parsed = line.removeprefix("Executing").removesuffix("finished").strip()
+                        for prefix in ("Data Connection ", "Tool ", "Importer ", "Data Store ", "Merger "):
+                            parsed = parsed.removeprefix(prefix)
+                        yield f"event: item_finished\ndata: {parsed}\n\n"
+                    elif line.startswith("Executing") and line.endswith("failed"):
+                        # This intercepts the 'Executing ... failed' output line and sends an event instead
+                        parsed = line.removeprefix("Executing").removesuffix("failed").strip()
+                        for prefix in ("Data Connection ", "Tool ", "Importer ", "Data Store ", "Merger "):
+                            parsed = parsed.removeprefix(prefix)
+                        yield f"event: item_failed\ndata: {parsed}\n\n"
+                    else:
+                        yield f"data: {line}\n\n"
                 else:
-                    yield f"data: {line}\n\n"
-            proc.stdout.close()
-            proc_retval = proc.wait()
+                    # Send heartbeat if silent for too long
+                    now = time.time()
+                    if now - last_sent > HEARTBEAT_INTERVAL:
+                        yield ": heartbeat\n\n"
+                        last_sent = now
+                    if proc.poll() is not None:
+                        break
+                    time.sleep(0.05)
+            returncode = proc.wait()
+            yield f"event: done\ndata: {returncode}\n\n"
+        except GeneratorExit:
+            # Client disconnected
+            if proc and proc.poll() is None:
+                proc.terminate()
+            raise
+        except Exception as e:
+            if proc and proc.poll() is None:
+                proc.terminate()
+            yield f"event: error\ndata: Execution error: {e}\n\n"
+        finally:
             cache.delete(job_id)
-            # Notify frontend that execution is done (send process exit code)
-            print("Execution finished")
-            yield f"event: done\ndata: {proc_retval}\n\n"
-        except OSError as e:
-            cache.delete(job_id)
-            print(f"Execution failed: [OSError]: {e}")
-            yield f"event: error\ndata: Execution error: [OSError]: {e}\n\n"
 
     response = StreamingHttpResponse(event_stream(), content_type="text/event-stream")
     response["Cache-Control"] = "no-cache"
+    response["X-Accel-Buffering"] = "no"
     return response
+
+# def execute(request, job_id):
+#
+#     def event_stream():
+#         timeout = 5
+#         start = time.time()
+#         job = cache.get(job_id)
+#         while not job and time.time() - start < timeout:
+#             time.sleep(0.1)
+#             job = cache.get(job_id)
+#         if not job:
+#             cache.delete(job_id)
+#             yield f"event: error\ndata: Execution failed. Job {job_id} not ready after {timeout}s.\n\n"
+#             return
+#         ppath = job["path"]
+#         items_to_execute = job["exec_items"]
+#         exec_locally = job["local"]
+#         project_path = Path(ppath).resolve()
+#         scenarios = job["scenarios"]
+#         temp_dir, script_path = _make_solve_model_mod_script(scenarios)
+#         print(f"Executing project {project_path} with scenarios {scenarios}")
+#         # Check that server config file exists if executing remotely.
+#         # TODO: These should be included in the execute request
+#         if not exec_locally and not SERVER_CONFIG_PATH.exists():
+#             cache.delete(job_id)
+#             yield (f"event: error\ndata: Execution failed. Config file "
+#                    f"(server_config.txt) for remote execution missing: {SERVER_CONFIG_PATH}\n\n")
+#             return
+#         if exec_locally:
+#             args = [
+#                 PYTHON_EXECUTABLE,
+#                 "-u", "-m",
+#                 "spinetoolbox",
+#                 "--mod-script",
+#                 str(script_path),
+#                 "--execute-only",
+#                 str(project_path),
+#             ]
+#         else:
+#             args = [
+#                 PYTHON_EXECUTABLE,
+#                 "-u", "-m",
+#                 "spinetoolbox",
+#                 "--execute-only",
+#                 "--execute-remotely", str(SERVER_CONFIG_PATH),
+#                 str(project_path),
+#             ]
+#         item_args = [] if not items_to_execute else ["-s"] + items_to_execute
+#         if item_args:
+#             args += item_args
+#         try:
+#             proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+#             for line in iter(proc.stdout.readline, b""):
+#                 line = line.decode("utf-8", "replace").strip()
+#                 if line.startswith("Executing") and line.endswith("finished"):
+#                     # This intercepts the 'Executing ... finished' output line and sends an event instead
+#                     parsed_line = line.removeprefix("Executing").removesuffix("finished").strip()
+#                     # Strip project item type
+#                     parsed_line = parsed_line.removeprefix("Data Connection ")
+#                     parsed_line = parsed_line.removeprefix("Tool ")
+#                     parsed_line = parsed_line.removeprefix("Importer ")
+#                     parsed_line = parsed_line.removeprefix("Data Store ")
+#                     parsed_line = parsed_line.removeprefix("Merger ")
+#                     yield f"event: item_finished\ndata: {parsed_line}\n\n"
+#                 elif line.startswith("Executing") and line.endswith("failed"):
+#                     # This intercepts the 'Executing ... failed' output line and sends an event instead
+#                     parsed_line = line.removeprefix("Executing").removesuffix("failed").strip()
+#                     # Strip project item type
+#                     parsed_line = parsed_line.removeprefix("Data Connection ")
+#                     parsed_line = parsed_line.removeprefix("Tool ")
+#                     parsed_line = parsed_line.removeprefix("Importer ")
+#                     parsed_line = parsed_line.removeprefix("Data Store ")
+#                     parsed_line = parsed_line.removeprefix("Merger ")
+#                     yield f"event: item_failed\ndata: {parsed_line}\n\n"
+#                 else:
+#                     yield f"data: {line}\n\n"
+#             proc.stdout.close()
+#             proc_retval = proc.wait()
+#             cache.delete(job_id)
+#             # Notify frontend that execution is done (send process exit code)
+#             print("Execution finished")
+#             yield f"event: done\ndata: {proc_retval}\n\n"
+#         except OSError as e:
+#             cache.delete(job_id)
+#             print(f"Execution failed: [OSError]: {e}")
+#             yield f"event: error\ndata: Execution error: [OSError]: {e}\n\n"
+#
+#     response = StreamingHttpResponse(event_stream(), content_type="text/event-stream")
+#     response["Cache-Control"] = "no-cache"
+#     return response
 
 
 def _make_solve_model_mod_script(scenarios):
@@ -526,21 +839,38 @@ def validate_project_path(p):
     return {"success": False, "error": "Path does not contain a Spine Toolbox project."}
 
 
-def make_work_folder(client_id, work_folder_name, use_example_data=False):
+def make_work_folder(client_id, project_data):
     configs = get_client_config(client_id) or {}
     config_fpath = get_config_file_dir(client_id) / CONFIG_FILE
-    if use_example_data:
+    # Get input data path based on project type
+    if "dokken" in project_data.keys():
+        project_type = "dokken"
+        print(f"[{client_id}] creating Dokken project")
+        idp = get_dokken_data_path()
+        project_name = project_data["dokken"]
+    elif "dokken_light" in project_data.keys():
+        project_type = "dokken_light"
+        print(f"[{client_id}] creating Dokken Light project")
+        idp = get_dokken_light_data_path()
+        project_name = project_data["dokken_light"]
+    elif "example" in project_data.keys():
+        project_type = "example"
+        print(f"[{client_id}] creating Example model project")
         idp = get_example_input_data_path()
+        project_name = project_data["example"]
     else:
-        idp = get_input_data_path()
+        print(f"[{client_id}] Creating project failed. Unknown project type. keys: {project_data.keys()}")
+        return {"success": False, "error": "Creating project failed"}
     pdp = get_project_data_path()
     if not validate_input_data_path(idp)["success"]:
         return {"success": False, "error": f"Bundled input data is invalid: '{idp}'"}
     if not validate_project_path(pdp)["success"]:
         return {"success": False, "error": f"Bundled project data is invalid: '{pdp}'"}
     client_root = Path(get_client_work_root(client_id))
-    work_dir = (client_root / work_folder_name).resolve()
-    print(f"Creating project to {work_dir}")
+    work_dir = (client_root / project_name).resolve()
+    meta = make_metadata(project_name, project_type, str(work_dir))
+
+    print(f"Creating project {work_dir}")
     try:
         make_dir(str(work_dir))
         ignored = (".git", ".idea", ".venv", ".gitignore", ".gitkeep", "*.md", "*.png", "*.yaml", "*.yml", "*.css", ".github", "docs")
@@ -549,18 +879,49 @@ def make_work_folder(client_id, work_folder_name, use_example_data=False):
     except OSError as e:
         return {"success": False, "error": f"[OSError] [{e}] Creating work dir failed"}
     work_folders = configs["work_folders"]
-    if work_folder_name not in work_folders:
-        work_folders[work_folder_name] = str(work_dir)
+    if project_name not in work_folders:
+        work_folders[project_name] = str(work_dir)
+    # Write metadata file to project dir
+    meta_path = os.path.join(str(work_dir), METADATA_FILENAME)
+    try:
+        with open(meta_path, "w") as f:
+            json.dump(meta, f)
+    except OSError as e:
+        print(f"[OSError] writing file {meta_path}: {e}")
     edit_config_file(config_fpath, {"work_folders": work_folders})
     return {"success": True, "data": {}}
 
 
+def make_metadata(project_name, project_type, project_path):
+    """Returns some metadata for new projects."""
+    meta = dict()
+    meta["name"] = project_name
+    meta["model"] = project_type
+    meta["path"] = project_path
+    # Get current submodule commit SHA's
+    # git rev-parse HEAD:./siteopt_data
+    siteopt_toolbox_commit = subprocess.run(
+        ["git", "rev-parse", "HEAD:./siteopt_toolbox"],
+        capture_output=True,
+        text=True).stdout
+    siteopt_data_commit = subprocess.run(
+        ["git", "rev-parse", "HEAD:./siteopt_data"],
+        capture_output=True,
+        text=True).stdout
+    meta["siteopt_toolbox"] = siteopt_toolbox_commit.strip()
+    meta["siteopt_data"] = siteopt_data_commit.strip()
+    d = datetime.datetime.now()
+    date_str = f"{d.day}.{d.month}.{d.year}:{d.hour}.{d.minute}"
+    meta["created"] = date_str
+    return meta
+
+
+@login_required
 def fetch_current_input_folder(request, folder_name):
     """Returns the files under current_input folder of a given folder (project) name.
     The returned list format is such that it can be used directly in a frontend Toolbar template.
     """
-    print(f"Returning current_input of {folder_name}")
-    client_id = request.COOKIES.get("client_id") or request.headers.get("X-Client-ID")
+    client_id = request.user.username
     config_d = get_client_config(client_id)
     work_folders_dict = config_d.get("work_folders", {})
     p = work_folders_dict.get(folder_name)
@@ -639,6 +1000,9 @@ def read_excel_as_json(wb):
     out = {"filetype": "xlsx", "data": {}}
 
     for sheet in wb.worksheets:
+        if sheet.sheet_state == "hidden":
+            # Skip hidden sheets
+            continue
         max_col = sheet.max_column
         max_row = sheet.max_row
 
@@ -693,7 +1057,7 @@ def make_config_file(p):
     Args:
         p (str): Full path to config file
     """
-    d = {"input_data_path": get_input_data_path(),
+    d = {"input_data_path": get_dokken_data_path(),
          "project_data_path": get_project_data_path(),
          "work_folders": {}}
     with open(p, "w") as fp:

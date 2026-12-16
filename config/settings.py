@@ -127,13 +127,21 @@ TEMPLATES = [
 WSGI_APPLICATION = "config.wsgi.application"
 
 # Database
+if DEBUG:
+    # Development – keep the existing DB exactly as it is
+    DB_NAME = BASE_DIR / "db.sqlite3"
+else:
+    # Production – separate DB file
+    DB_NAME = "/var/lib/siteopt/db/db.sqlite3"
+
 DATABASES = {
     "default": {
         "ENGINE": "django.db.backends.sqlite3",
-        "NAME": Path(os.getenv("DJANGO_DB_PATH", str(BASE_DIR / "db.sqlite3"))),
+        "NAME": DB_NAME,
     }
 }
 
+# Cache
 if DEBUG:
     # Dev: use in-memory cache
     CACHES = {
@@ -176,7 +184,6 @@ USE_TZ = True
 # django.contrib.staticfiles app automatically serves files from the 'static' folder of installed Apps
 STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"  # where collectstatic gathers files for production
-STATICFILES_DIRS = [BASE_DIR / "siteoptapp/frontend/dist"]  # Path to the Vue.js build directory
 
 # Default primary key field type
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field
