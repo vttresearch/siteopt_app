@@ -12,14 +12,12 @@ import pty
 import select
 import shutil
 from pathlib import Path
-
 from django.http import HttpResponseNotFound, JsonResponse, StreamingHttpResponse
 from django.views.decorators.csrf import csrf_protect, ensure_csrf_cookie
+from django.contrib.auth.decorators import login_required
 from django.conf import settings
 from django.core.cache import cache
-
 from siteoptapp.views import get_client_config, read_config_file
-
 from ai_assistant.copilot_service import (
     CopilotIntegrationError,
     get_runtime_status,
@@ -163,12 +161,15 @@ def _session_ttl_seconds() -> int:
 
 
 def _ensure_client_id(request):
-    client_id = request.COOKIES.get("client_id") or request.headers.get("X-Client-ID")
-    new_client = False
-    if not client_id:
-        client_id = str(uuid.uuid4())
-        new_client = True
-    return client_id, new_client
+    client_id = request.user.username
+    return client_id, False
+
+    # client_id = request.COOKIES.get("client_id") or request.headers.get("X-Client-ID")
+    # new_client = False
+    # if not client_id:
+    #     client_id = str(uuid.uuid4())
+    #     new_client = True
+    # return client_id, new_client
 
 
 def _session_cache_key(client_id: str, session_id: str) -> str:
@@ -451,6 +452,7 @@ def _apply_requested_ollama_base_url(client_id: str, session_state: dict, reques
     )
 
 
+@login_required
 @csrf_protect
 def chat(request):
     if not getattr(settings, "ENABLE_AI_ASSISTANT", False):
@@ -578,6 +580,7 @@ def chat(request):
     return response
 
 
+@login_required
 @csrf_protect
 def chat_stream(request):
     if not getattr(settings, "ENABLE_AI_ASSISTANT", False):
@@ -742,6 +745,7 @@ def chat_stream(request):
     return response
 
 
+@login_required
 @csrf_protect
 def session_new(request):
     if not getattr(settings, "ENABLE_AI_ASSISTANT", False):
@@ -817,6 +821,7 @@ def session_new(request):
     return response
 
 
+@login_required
 @csrf_protect
 def session_reset(request):
     if not getattr(settings, "ENABLE_AI_ASSISTANT", False):
@@ -849,6 +854,7 @@ def session_reset(request):
     return JsonResponse({"success": True, "data": {"session_id": session_id, "history": []}})
 
 
+@login_required
 @csrf_protect
 @ensure_csrf_cookie
 def auth_status(request):
@@ -869,6 +875,7 @@ def auth_status(request):
     return response
 
 
+@login_required
 @csrf_protect
 def auth_login_start(request):
     if not getattr(settings, "ENABLE_AI_ASSISTANT", False):
