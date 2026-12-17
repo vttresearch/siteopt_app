@@ -13,7 +13,7 @@ Pkg.add(url="https://github.com/spine-tools/SpinePeriods.jl.git", rev="clusterin
 Pkg.develop(path="/app/siteopt_toolbox/code/")
 # Force install Sines_additional package dependencies (These are in Sines_additional Project.toml)
 Pkg.add("ArgParse")
-Pkg.add("CSV")
+Pkg.add(name="CSV", version="0.10")
 Pkg.add("DataFrames")
 Pkg.add("Dates")
 Pkg.add("Infiltrator")
