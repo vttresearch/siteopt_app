@@ -4,11 +4,18 @@ services:
     container_name: backend-prod
     environment:
       DJANGO_DEBUG: "False"
+      ENABLE_AI_ASSISTANT: "True"
+      PYTHONUNBUFFERED: "1"
+      RUNNING_IN_CONTAINER: "True"
+      WORK_ROOT: /app/work_container
+      CONFIG_ROOT: /app/work_container/_config
+      AI_ASSISTANT_CONTEXT_DIR: /app/work_container
+      AI_ASSISTANT_OLLAMA_REQUEST_TIMEOUT: "1800"
+      AI_ASSISTANT_OLLAMA_REUSE_SDK_SESSION: "true"
+      # Julia threading control
       DJANGO_SECRET_KEY: "verysecret"
       DJANGO_ALLOWED_HOSTS: "localhost,127.0.0.1,backend-prod"
       DJANGO_CSRF_TRUSTED_ORIGINS: "http://localhost"
-      PYTHONUNBUFFERED: "1"
-      RUNNING_IN_CONTAINER: "True"
       JULIA_NUM_THREADS: "4"
       OPENBLAS_NUM_THREADS: "1"
       OMP_NUM_THREADS: "1"
@@ -27,6 +34,8 @@ services:
       - "127.0.0.1:8000:8000"
     networks:
       - docker_network
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       redis:
         condition: service_healthy

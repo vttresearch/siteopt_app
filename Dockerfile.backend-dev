@@ -1,6 +1,8 @@
 # Dockerfile.backend-dev
 FROM python:3.11
 
+ARG COPILOT_CLI_VERSION=1.0.14
+
 # Environment
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONDONTWRITEBYTECODE=1 \
@@ -13,11 +15,15 @@ ENV DEBIAN_FRONTEND=noninteractive \
 
 WORKDIR /app
 
+# Install Node.js 24 for GitHub Copilot CLI
+RUN curl -fsSL https://deb.nodesource.com/setup_24.x | bash -
+
 # System deps for Python builds and runtime performance
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential gfortran \
     libopenblas-dev liblapack-dev \
     libffi-dev libpq-dev git nano curl wget tzdata \
+    nodejs \
     libegl1 libgl1 libxkbcommon-x11-0 \
     libglib2.0-0 libfontconfig1 libdbus-1-3 \
     && rm -rf /var/lib/apt/lists/*
@@ -33,6 +39,9 @@ COPY requirements.txt /app/requirements.txt
 RUN python -m pip install --upgrade pip && \
     python -m pip install --no-cache-dir -r /app/requirements.txt
 
+# Install GitHub Copilot CLI for browser-based device login and SDK runtime support
+RUN npm install -g @github/copilot@${COPILOT_CLI_VERSION}
+
 # Install Julia
 RUN wget https://julialang-s3.julialang.org/bin/linux/x64/1.11/julia-1.11.7-linux-x86_64.tar.gz && \
     tar -xvzf julia-1.11.7-linux-x86_64.tar.gz && \
@@ -45,6 +54,9 @@ COPY julia-setup.jl /app/julia-setup.jl
 # Copy siteopt_toolbox SpineToolbox project, which contains the Sines_additional package
 COPY siteopt_toolbox /app/siteopt_toolbox
 RUN julia /app/julia-setup.jl
+
+# Copy application source so the image is runnable without bind mounts.
+COPY . /app
 
 EXPOSE 8000
 

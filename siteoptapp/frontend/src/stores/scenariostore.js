@@ -3,7 +3,7 @@ import { defineStore } from 'pinia'
 
 export const useScenarioStore = defineStore('scenarioData', () => {
 
-  const loadingScenarios = false
+  const loadingScenarios = ref(false)
   const scenarios = ref([])
 
   function reset() {

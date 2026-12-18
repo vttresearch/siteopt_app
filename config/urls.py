@@ -33,6 +33,7 @@ urlpatterns = [
     path("api/upload_input_csv/", views.upload_input_csv, name="upload_input_csv"),
     path("api/health/", views.health_check, name="health_check"),
     path("api/settings/", views.settings, name="settings"),
+    path("api/assistant/", include("ai_assistant.urls")),
     path("api/stream/execute/<str:job_id>", views.execute, name="execute"),
 ]
 
