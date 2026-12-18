@@ -25,6 +25,13 @@ const prompt = ref("");
 const promptInput = ref(null);
 const sessions = ref([]);
 const activeSessionId = ref(null);
+const detailsCollapsed = ref(false);
+const messagesContainer = ref(null);
+const expandExecutionDetailsWhileWorking = false;
+/* expandExecutionDetailsWhileWorking
+* false: Execution details are always collapsed by default, but users can expand them manually.
+* true: Execution details are automatically expanded while Copilot is working and collapsed when finished, as before.
+* */
 const status = ref({
   enabled: false,
   sdk_installed: false,
@@ -254,6 +261,14 @@ const activeContextDir = computed(() => {
   return path || null;
 });
 
+watch(sessionMessages, async () => {
+  await nextTick();
+  if (messagesContainer.value) {
+    messagesContainer.value.scrollTop = messagesContainer.value.scrollHeight;
+  }
+  },
+    { deep: true, flush: "post" }
+)
 
 function persistSessions() {
   localStorage.setItem(
@@ -890,10 +905,17 @@ watch([ollamaHostInput, ollamaPortInput], () => {
           <div class="text-xs" :class="statusLabel === 'Ready' ? 'text-green-700' : 'text-orange-700'">
             {{ loadingStatus ? "Checking..." : statusLabel }}
           </div>
+          <button
+            class="rounded border border-gray-300 px-2 py-1 text-xs"
+            :title="detailsCollapsed ? 'Show details' : 'Hide details'"
+            @click="detailsCollapsed = !detailsCollapsed"
+          >
+            {{ detailsCollapsed ? "Show details" : "Hide details" }}
+          </button>
         </div>
       </div>
 
-      <div class="border-b border-gray-200 px-3 py-2 text-xs">
+      <div v-show="!detailsCollapsed" class="border-b border-gray-200 px-3 py-2 text-xs">
         <div class="flex items-center gap-2">
           <span class="font-semibold shrink-0">Project session:</span>
           <span class="truncate min-w-0 flex-1">{{ currentSession?.title || "No project selected" }}</span>
@@ -947,7 +969,7 @@ watch([ollamaHostInput, ollamaPortInput], () => {
         <div class="mt-1 text-gray-500 truncate">{{ activeContextDir || "No active work folder" }}</div>
       </div>
 
-      <div class="border-b border-gray-200 px-3 py-2">
+      <div v-show="!detailsCollapsed" class="border-b border-gray-200 px-3 py-2">
         <div class="flex items-center justify-between">
           <button class="rounded border border-gray-300 px-2 py-1 text-xs" @click="refreshStatus">Refresh status</button>
           <div class="text-xs" :class="runtimeClass">
@@ -982,15 +1004,13 @@ watch([ollamaHostInput, ollamaPortInput], () => {
         </div>
       </div>
 
-      <div class="flex-1 space-y-2 overflow-y-auto p-3 text-sm">
+      <div ref="messagesContainer" class="flex-1 space-y-2 overflow-y-auto p-3 text-sm">
         <div v-for="(msg, idx) in sessionMessages" :key="idx" class="rounded px-2 py-1"
              :class="msg.role === 'user' ? 'bg-blue-50' : (msg.role === 'assistant' ? 'bg-gray-100' : 'bg-amber-50')">
           <div>
             <span class="font-semibold">{{ msg.role }}:</span>
           </div>
-
-          <div
-            v-if="msg.role === 'assistant' && Array.isArray(msg.trace) && msg.trace.length && isAssistantWorkingMessage(msg)"
+          <div v-if="expandExecutionDetailsWhileWorking && msg.role === 'assistant' && Array.isArray(msg.trace) && msg.trace.length && isAssistantWorkingMessage(msg)"
             class="mt-2 rounded border border-gray-200 bg-white p-2 text-xs"
           >
             <div class="font-semibold text-gray-700">Execution details</div>
@@ -1002,8 +1022,8 @@ watch([ollamaHostInput, ollamaPortInput], () => {
           </div>
 
           <details
-            v-if="msg.role === 'assistant' && Array.isArray(msg.trace) && msg.trace.length && !isAssistantWorkingMessage(msg)"
-            class="mt-2 rounded border border-gray-200 bg-white p-2 text-xs"
+              v-if="msg.role === 'assistant' && Array.isArray(msg.trace) && msg.trace.length && (!expandExecutionDetailsWhileWorking || !isAssistantWorkingMessage(msg))"
+              class="mt-2 rounded border border-gray-200 bg-white p-2 text-xs"
           >
             <summary class="cursor-pointer font-semibold text-gray-700">Execution details</summary>
             <div class="mt-2 space-y-1">
@@ -1014,10 +1034,18 @@ watch([ollamaHostInput, ollamaPortInput], () => {
           </details>
 
           <div
-            v-if="msg.role === 'assistant' || msg.role === 'system'"
+            v-if="isAssistantWorkingMessage(msg)"
+            class="flex items-center gap-2"
+          >
+            <span class="h-3 w-3 animate-spin rounded-full border-2 border-gray-300 border-t-blue-600"></span>
+            <span>Working...</span>
+          </div>
+          <div
+            v-else-if="msg.role === 'assistant' || msg.role === 'system'"
             class="assistant-markdown break-words"
             v-html="renderMarkdown(msg.text)"
-          ></div>
+          >
+          </div>
           <div v-else class="whitespace-pre-wrap break-words">{{ msg.text }}</div>
 
         </div>

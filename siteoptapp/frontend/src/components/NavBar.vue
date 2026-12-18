@@ -33,28 +33,34 @@ async function logout() {
 
           <!-- Links -->
           <div class="flex items-center space-x-3">
-            <RouterLink
-              to="/"
-              class="text-white bg-blue-600 hover:bg-blue-900 rounded-md px-3 py-2"
-              :class="{ 'bg-indigo-500': $route.path === '/' }">
-              Home
-            </RouterLink>
+            <template v-if="auth.loaded">
+              <template v-if="auth.isAuthenticated">
 
-            <RouterLink
-              to="/about/"
-              class="text-white bg-blue-600 hover:bg-blue-900 rounded-md px-3 py-2"
-              :class="{ 'bg-indigo-500': $route.path === '/about/' }">
-              About
-            </RouterLink>
+                <RouterLink
+                  to="/"
+                  class="text-white bg-blue-600 hover:bg-blue-900 rounded-md px-3 py-2"
+                  :class="{ 'bg-indigo-500': $route.path === '/' }">
+                  Home
+                </RouterLink>
 
-            <button
-                v-if="ENABLE_AI_ASSISTANT"
-                type="button"
-                class="text-white hover:bg-blue-900 hover:text-white rounded-md px-3 py-2"
-                @click="openAssistant"
-            >
-              Assistant
-            </button>
+                <RouterLink
+                  to="/about/"
+                  class="text-white bg-blue-600 hover:bg-blue-900 rounded-md px-3 py-2"
+                  :class="{ 'bg-indigo-500': $route.path === '/about/' }">
+                  About
+                </RouterLink>
+
+                <button
+                    v-if="ENABLE_AI_ASSISTANT"
+                    type="button"
+                    class="text-white bg-blue-600 hover:bg-blue-900 rounded-md px-3 py-2"
+                    @click="openAssistant"
+                >
+                  Assistant
+                </button>
+
+              </template>
+            </template>
 
             <template v-if="auth.loaded">
               <template v-if="auth.isAuthenticated">
