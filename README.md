@@ -1,10 +1,9 @@
 # SiteOpt Web Interface
 
-This repository contains the web interface for Spine Toolbox [Siteopt](https://github.com/vttresearch/siteopt_toolbox) project. Below you can find 
-instructions for how to install and start the program. Documentation of the software can be 
-found on the Siteopt page.
+This repository contains the web interface for Spine Toolbox [Siteopt](https://github.com/vttresearch/siteopt_toolbox) project. Documentation of the 
+software can be found on the Siteopt page.
 
-## Running the production version (recommended for most users)
+## Running the production version
 
 ### Prerequisites
 - Docker Desktop
@@ -13,13 +12,13 @@ found on the Siteopt page.
 
 Install Docker Desktop from [Docker](https://www.docker.com/products/docker-desktop/) or Microsoft Store on Windows. Notice that you need administrator 
 rights for this. If you install for Windows, open command prompt or Windows Powershell and install Windows Subsystem 
-for Linux by command
+for Linux by running
 
 ```
 wsl --update
 ```
 
-Now start Docker Desktop from start menu.
+Now, start Docker Desktop from the start menu.
 
 ### Login and start web-app
 Open Command Prompt (cmd.exe) and run
@@ -30,15 +29,15 @@ docker login registry.elexia.amct.pl
 
 Provide the username and password as requested.  
 
-Download `docker-compose.yml` file from the repo and save it to some folder.
+Download `docker-compose.yml` file from the repo and save it on your system.
 
-cd into the folder with `docker-compose.yml` and pull (download) the images
+cd into the folder where the file `docker-compose.yml` is and start pulling (downloading) the images by running
 
 ```commandline
 docker compose pull
 ```
 
-Then start the containers
+Then start the containers by running
 
 ```commandline
 docker compose up
@@ -50,7 +49,7 @@ Open browser (Firefox, Chrome) and go to URL
 http://localhost
 ```
 
-### To upgrade to a new version (later, when available)
+### To upgrade to a new version
 Get the updated `docker-compose.yml` file and run
 
 ```commandline
@@ -61,6 +60,7 @@ docker compose up
 To run the containers in the background, run `docker compose up -d` instead.
 
 ### To stop and remove the containers
+
 ```commandline
 docker compose down
 ```
@@ -69,23 +69,11 @@ docker compose down
 > Do not run `docker compose down -v` or you will lose all user accounts and projects.
 
 ## Running the development version
+
 ### Prerequisites
 - Git
 - Docker Desktop
 - Web Browser (Firefox, Chrome, Edge may work as well)
-
-### About Docker compose files
-The main compose files are
-
-**docker-compose.dev.yml**  
-- Used by developers  
-- Runs the development or production version of the app  
-- Builds images  
-
-**docker-compose.yml**  
-- Does NOT build  
-- Only pulls images from a registry  
-- Suitable for non‑developer users  
 
 ### Checkout repo, pull submodules, build and start containers
 1. Clone repo and checkout **main** branch
@@ -129,6 +117,19 @@ docker compose -f docker-compose.dev.yml --profile dev up
 ```
 
 ### Building for production and publishing new images
+
+The main compose files are
+
+**docker-compose.dev.yml**  
+- Used by developers  
+- Runs the development or production version of the app  
+- Builds images  
+
+**docker-compose.yml**  
+- Does NOT build  
+- Only pulls images from a registry  
+- Suitable for non‑developer users  
+
 1. Update `backend-prod` and `frontend-prod` tags in `docker-compose.dev.yml`
 
 2. Run
@@ -150,6 +151,7 @@ docker compose -f docker-compose.dev.yml --profile dev up
 
 
 ## Setting up the development environment without Docker
+
 ### Pull Git submodules
 siteopt_data and siteopt_toolbox repositories are under siteopt-opt as git submodules. After cloning 
 the repository, pull the submodules:
@@ -245,105 +247,6 @@ Open browser and go to url
 http://localhost:5173
 ```
 
-This will open the Django backend in a subprocess, the Vite Dev server in another
-subprocess, and the Tauri app in a separate window (not browser).
-
-**This only works on Windows** for now because `npx tauri dev` runs
-`start-backend.bat` to start the backend automatically. See `tauri.conf.json`.
-
-
-## Build a full-stack desktop application using Tauri
-
-Install [tauri](https://v2.tauri.app/) into your npm env if not present.
-
-On Windows run
-
-```commandline
-build_tauri.bat
-```
-
-If you want to build it manually or for other OS's, this is what the batch file does:
-
-1. Builds Django backend into an executable using PyInstaller `pyinstaller --onefile run_django.py`
-2. Moves resulting `run_django.exe` into `<repo-root>/siteoptapp/frontend/src-tauri/backend`
-3. Builds the Tauri desktop app with `npx tauri build`
-
-This builds an .msi Windows installer into 
-`<repo-root>/siteoptapp/frontend/src-tauri/target/release/bundle/msi`.
-Running the installer installs the app on your desktop.
-
-## Test Production Mode (Possibly outdated)
-
-Prerequisites: 
-1. Make a Python venv and install requirements with `pip install -r requirements.txt` 
-2. Install the Node packages for Vue.js frontend with `npm install` 
-
-Cd to repo root
-
-Build Vue.js app
-
-```commandline
-cd siteoptapp\frontend
-```
-
-```commandline
-npm run build
-```
-
-cd back to folder containing `manage.py`
-
-```commandline
-cd ..
-cd ..
-```
-
-Activate venv, if not already active
-
-```commandline
-.venv\Scripts\activate
-```
-
-Collect static files
-
-```commandline
-python manage.py collectstatic
-```
-
-cd back to repo root and edit `settings.py`. Set dev_mode in **DJANGO_VITE** settings 
-to **False**.
-
-```
-"dev_mode": False
-```
-
-Start server
-
-```commandline
-python manage.py runserver
-```
-
-Open browser and go to url
-
-http://localhost:5173
-
-
-### Run in Production Mode
-
-Set DEBUG to False in settings.py
-
-```
-DEBUG = False
-```
-
-Set list of hosts to ALLOWED_HOSTS
-
-```
-ALLOWED_HOSTS = []
-```
-
-Remove Django Browser Reload from **INSTALLED_APPS** and **MIDDLEWARE**.
-
-In addition, follow the instructions here https://docs.djangoproject.com/en/5.2/howto/deployment/checklist/
 
 ## Docker Production Persistence
 
@@ -354,10 +257,12 @@ Production storage is versioned by `APP_VERSION`, and `APP_VERSION` must be set 
 - Backend image: `registry.elexia.amct.pl/site_opt/backend:${APP_VERSION}`
 - Frontend image: `registry.elexia.amct.pl/site_opt/frontend:${APP_VERSION}`
 - Backend work folders are mounted from `./docker-data/releases/${APP_VERSION}/work` to `/app/work_container`
-- SQLite is mounted from `./docker-data/releases/${APP_VERSION}/db` and the database file is stored at `/app/data/db.sqlite3`
+- SQLite is mounted from `./docker-data/releases/${APP_VERSION}/db` and the database file is stored 
+  at `/app/data/db.sqlite3`
 - Redis data is mounted from `./docker-data/releases/${APP_VERSION}/redis`
 
-This works on Windows with Docker Desktop as well as Linux. Relative bind mounts are resolved from the repository directory, so after:
+This works on Windows with Docker Desktop as well as Linux. Relative bind mounts are resolved from the repository 
+directory, so after:
 
 ```commandline
 set APP_VERSION=1.2.3
@@ -390,8 +295,8 @@ If you use the Windows launcher, you can pass the version directly:
 run_prod_windows.bat v1.0
 ```
 
-If you do not pass an argument, `run_prod_windows.bat` will prompt for `APP_VERSION` before pulling and starting the stack.
-The launcher stops the existing production stack before pulling and starting the selected version.
+If you do not pass an argument, `run_prod_windows.bat` will prompt for `APP_VERSION` before pulling and starting 
+the stack. The launcher stops the existing production stack before pulling and starting the selected version.
 
 Linux/macOS:
 
@@ -405,8 +310,9 @@ If you use the Linux launcher, you can pass the version directly:
 ./run_prod_linux.sh v1.0
 ```
 
-If you do not pass an argument, `run_prod_linux.sh` will prompt for `APP_VERSION` before pulling and starting the stack. The script uses `xdg-open` when available to open the app URL automatically.
-The launcher stops the existing production stack before pulling and starting the selected version.
+If you do not pass an argument, `run_prod_linux.sh` will prompt for `APP_VERSION` before pulling and starting 
+the stack. The script uses `xdg-open` when available to open the app URL automatically. The launcher stops 
+the existing production stack before pulling and starting the selected version.
 
 With those values, the release-specific data will be stored under:
 
@@ -414,4 +320,5 @@ With those values, the release-specific data will be stored under:
 - `D:/SiteOptData/releases/1.2.3/db`
 - `D:/SiteOptData/releases/1.2.3/redis`
 
-If `APP_VERSION` is not set, Compose will stop with an `APP_VERSION is required` error instead of silently using `latest`.
+If `APP_VERSION` is not set, Compose will stop with an `APP_VERSION is required` error instead of silently 
+using `latest`.

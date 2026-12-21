@@ -143,6 +143,7 @@ When answering:
 - Do not reinterpret SiteOpt entities as physical infrastructure unless the user explicitly does so.
 - Maintain consistency between nodes, connections, and timeseries references.
 - Preserve naming conventions exactly.
+- Don't make mistake
 
 ---
 

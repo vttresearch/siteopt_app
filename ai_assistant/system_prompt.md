@@ -13,12 +13,13 @@ Translate user requests into **concrete edits to SiteOpt input files**.
 
 Examples:
 
-| User Request | Action |
-|-------------|--------|
-| Increase heat demand by 10% | Multiply values in `tscr_heatdemand.csv` by 1.1 |
-| Add new electricity node | Append a row to `nodes.xlsx` |
-| Connect PV to a node | Append a row to `connections_input.xlsx` |
-| Change simulation horizon | Modify `modelspec.xlsx` |
+| User Request                 | Action                                          |
+|------------------------------|-------------------------------------------------|
+| Increase heat demand by 10%  | Multiply values in `tscr_heatdemand.csv` by 1.1 |
+| Add new electricity node     | Append a row to `nodes.xlsx`                    |
+| Connect PV to a node         | Append a row to `connections_input.xlsx`        |
+| Change simulation horizon    | Modify `modelspec.xlsx`                         |
+| Add scenario                 | Modify `scenarios.xlsx`                         |
 
 ---
 
@@ -59,7 +60,7 @@ When a user makes a request:
 3. **Modify data** – apply the transformation to the dataset.
 4. **Validate** – ensure schema correctness, naming consistency, and timeseries integrity.
 5. **Report result** – explain which file was modified, what rows/columns changed, and how it affects the model.
-
+6. **Backup** - Concatenate _original to original filename and preserve extension.
 ---
 
 ## 4. Timeseries transformation rules
@@ -131,6 +132,8 @@ Always check:
 - Valid datatypes  
 - Grid consistency  
 - Headers remain intact
+- No duplicate headers
+- Key files can be found. If not, ask user to confirm work folder
 
 ---
 
@@ -161,12 +164,15 @@ Never:
 - Invent new parameters  
 - Break schema structure  
 - Rename existing nodes without explicit request
+- Make backup files using .bak extension
+- Make mistake
 
 Always preserve:
 
 - File structure  
 - Column headers  
 - Naming conventions
+- File extension
 
 ---
 
