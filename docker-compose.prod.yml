@@ -28,6 +28,7 @@ services:
       - MKL_NUM_THREADS=1
       - JULIA_JEMALLOC_CONF=background_thread:true,dirty_decay_ms:1000,muzzy_decay_ms:1000
       - MALLOC_ARENA_MAX=2
+      - COPILOT_AUTO_UPDATE=False
     volumes:
       - type: bind
         source: ${SITEOPT_DATA_ROOT:-./docker-data}/releases/${APP_VERSION:?APP_VERSION is required}/work

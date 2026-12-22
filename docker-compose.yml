@@ -26,6 +26,7 @@ services:
       DJANGO_SUPERUSER_USERNAME: "admin"
       DJANGO_SUPERUSER_EMAIL: "admin@example.com"
       DJANGO_SUPERUSER_PASSWORD: "change-me"
+      COPILOT_AUTO_UPDATE: "false"
     volumes:
       - prod_db:/var/lib/siteopt/db
       - prod_work:/app/work_container

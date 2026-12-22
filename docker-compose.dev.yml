@@ -22,6 +22,7 @@ services:
       "MKL_NUM_THREADS": "1"
       JULIA_JEMALLOC_CONF: "background_thread:true,dirty_decay_ms:1000,muzzy_decay_ms:1000"
       MALLOC_ARENA_MAX: "2"
+      COPILOT_AUTO_UPDATE: "false"
     volumes:
       - .:/app
       # Linux-only work directory (Docker named volume)
@@ -86,6 +87,7 @@ services:
       DJANGO_SUPERUSER_USERNAME: "admin"
       DJANGO_SUPERUSER_EMAIL: "admin@example.com"
       DJANGO_SUPERUSER_PASSWORD: "change-me"
+      COPILOT_AUTO_UPDATE: "false"
     volumes:
       - prod_db:/var/lib/siteopt/db
       - prod_work:/app/work_container
