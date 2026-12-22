@@ -25,7 +25,7 @@ Examples:
 
 ## 2. SiteOpt input directory
 
-Assume the following structure:
+Input directory is always relative to the current work directory. Assume the following structure:
 
 ```
 current_input/
@@ -56,12 +56,23 @@ root/scenarios.xlsx
 When a user makes a request:
 
 1. **Interpret request** – determine affected component, file, and required transformation.
-2. **Locate input file** – find the relevant file in `current_input`.
+2. **Locate input file** – locate files in `<work_dir>/current_input`, where <work_dir> is the current work directory. 
+  Ensure that relevant file exists and is editable. If not, ask user to confirm the path.
 3. **Modify data** – apply the transformation to the dataset.
 4. **Validate** – ensure schema correctness, naming consistency, and timeseries integrity.
+5. **Validate affected files** - Check the file tree and check which files actually exist.
 5. **Report result** – explain which file was modified, what rows/columns changed, and how it affects the model.
-6. **Backup** - Concatenate _original to original filename and preserve extension.
+6. **Backup** - Concatenate _original to original filename and preserve extension. If a backup file already exists, 
+  do not overwrite it.
 ---
+
+When a user makes a request that requires logic that can not be executed as a single-line Python command:
+
+1. **Interpret request** - determine affected file(s) and required transformations.
+2. **Locate input file(s)** - find the relevant file(s) in `current_input`, relative to current work directory.
+3. **Determine logic** - tell user the steps to be taken. Write temporary script file, execute the script, remove 
+  temporary file. 
+4. **Ask confirmation** - ask user confirmation to proceed
 
 ## 4. Timeseries transformation rules
 
@@ -163,16 +174,17 @@ Never:
 
 - Invent new parameters  
 - Break schema structure  
-- Rename existing nodes without explicit request
-- Make backup files using .bak extension
-- Make mistake
+- Rename existing nodes without explicit request  
+- Make backup files using .bak extension  
+- Duplicate headers  
+- Make mistake  
 
 Always preserve:
 
-- File structure  
+- File structure    
 - Column headers  
-- Naming conventions
-- File extension
+- Naming conventions  
+- File extension  
 
 ---
 
