@@ -47,6 +47,7 @@ def _start_login_worker(login_id: str, cli_path: str) -> None:
     if state is None:
         return
 
+    master_fd = None
     code_pattern = re.compile(r"enter code\s+([A-Z0-9-]+)", re.IGNORECASE)
     url_pattern = re.compile(r"https://github\.com/login/device", re.IGNORECASE)
 
@@ -150,10 +151,11 @@ def _start_login_worker(login_id: str, cli_path: str) -> None:
                 current["error"] = str(exc)
                 current["finished_at"] = time.time()
     finally:
-        try:
-            os.close(master_fd)
-        except Exception:
-            pass
+        if master_fd is not None:
+            try:
+                os.close(master_fd)
+            except Exception:
+                pass
 
 
 def _session_ttl_seconds() -> int:

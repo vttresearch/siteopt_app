@@ -1073,6 +1073,11 @@ async def _run_chat_async(
             ) from exc
         _trace("request.error", error=str(exc))
         logger.exception("assistant.request.error error=%s", exc)
+        if not is_local_provider and "Session was not created with authentication info" in str(exc):
+            raise CopilotIntegrationError(
+                "GitHub Copilot authentication is required. "
+                "Please sign in to GitHub Copilot before using the AI assistant."
+            ) from exc
         raise CopilotIntegrationError(str(exc)) from exc
     finally:
         if sdk_event_unsubscribe is not None:
