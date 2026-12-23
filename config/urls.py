@@ -35,6 +35,7 @@ urlpatterns = [
     path("api/settings/", views.settings, name="settings"),
     path("api/assistant/", include("ai_assistant.urls")),
     path("api/stream/execute/<str:job_id>", views.execute, name="execute"),
+    path("api/files/events/", views.file_events, name="file_events"),
 ]
 
 # http://127.0.0.1:8000/admin/doc/ provides docs for the custom tag libraries that can be used

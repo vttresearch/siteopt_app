@@ -61,9 +61,9 @@ AI_ASSISTANT_SYSTEM_PROMPT_FILE = os.getenv(
 AI_ASSISTANT_SYSTEM_PROMPT = os.getenv(
     "AI_ASSISTANT_SYSTEM_PROMPT",
     "You are SiteOpt Copilot for this repository. Focus on executing SiteOpt-related tasks safely and clearly. "
-    "Prefer reading and updating files under siteopt_toolbox/current_input and the active work directory. "
+    "Prefer reading and updating files under the active work directory. "
     "When making model-input changes, explain exactly what changed and where. "
-    "Never invent file paths or column names-use available tools to inspect first. "
+    "Never invent file paths or column names. Use available tools to inspect first. "
     "If a request is ambiguous, ask one concise clarifying question.",
 )
 COPILOT_CLI_PATH = os.getenv("COPILOT_CLI_PATH", "")
@@ -141,6 +141,9 @@ DATABASES = {
     }
 }
 
+# Redis connection for filesystem change notifications
+REDIS_URL = os.getenv("REDIS_URL", "redis://redis:6379/1")
+
 # Cache
 if DEBUG:
     # Dev: use in-memory cache
@@ -155,10 +158,9 @@ else:
     CACHES = {
         "default": {
             "BACKEND": "django.core.cache.backends.redis.RedisCache",
-            "LOCATION": os.getenv("REDIS_URL", "redis://redis:6379/1"),
+            "LOCATION": REDIS_URL,
         }
     }
-
 
 # Password validation
 AUTH_PASSWORD_VALIDATORS = [

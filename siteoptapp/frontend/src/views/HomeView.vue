@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, ref } from 'vue';
+import { onMounted, onUnmounted, ref } from 'vue';
 import Notification from "@/components/Notification.vue";
 import ProjectsToolbar from "@/components/ProjectsToolbar.vue";
 import DataEditorPanel from "@/components/DataEditorPanel.vue";
@@ -20,7 +20,9 @@ import {
   fetchScenarios,
   fetchMetadataBulk,
 } from "@/utils/functions.js";
+import {API_BASE} from "@/config.js";
 
+let fileEventSource = null;
 const settingStore = useSettingStore()
 const dataStore = useTableDataStore()
 const notify = useNotificationStore()
@@ -43,12 +45,30 @@ onMounted(async () => {
       await fetchResults(settingStore.activeProjectName)
       await fetchScenarios(settingStore.activeProjectPath)
       await fetchMetadataBulk(settingStore.workFolders.map(project => project.path))
+
+      const url = `${API_BASE}api/files/events/`
+      fileEventSource = new EventSource(url, {withCredentials: true});
+      fileEventSource.onopen = () => {
+        console.log("File watcher SSE connected");
+      };
+      fileEventSource.addEventListener("directory_changed", (event) => {
+        const data = JSON.parse(event.data);
+        console.log("Directory changed:", data.path);
+        // TODO: Refresh the affected directory
+      });
+      fileEventSource.onerror = (error) => {
+        console.error("File watcher connection error:", error);
+      };
     }
     else {
       settingStore.setActiveProject(null)
     }
   }
 })
+
+onUnmounted(() => {
+  fileEventSource?.close();
+});
 
 async function setResultsTabActive() {
   await dataStore.askSaveChanges(notify)

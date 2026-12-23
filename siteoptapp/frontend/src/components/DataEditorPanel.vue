@@ -19,6 +19,7 @@ import {
   clearHistory,
   normalizeRows,
 } from "@/utils/dataEditorUtils.js";
+import {fetchInputFiles} from "@/utils/functions.js";
 
 const data_store = useTableDataStore();
 const notify = useNotificationStore();
@@ -168,6 +169,13 @@ const isTimeSeriesData = computed(() => {
   const structure = detectTimeSeriesStructure(plotRows.value);
   return structure?.isTimeSeries ?? false;
 });
+
+async function reloadInputFiles() {
+  await fetchInputFiles(settingStore.activeProjectName)
+  console.log("Reloading files")
+  // TODO: Reload current file from backend
+}
+
 </script>
 
 <template>
@@ -176,14 +184,23 @@ const isTimeSeriesData = computed(() => {
       <div class="text-lg font-semibold text-gray-800">Data Editor</div>
       <i v-if="settingStore.validationInProgress" class="w-5 h-5 border-4 border-blue-500 border-t-transparent rounded-full animate-spin"></i>
     </div>
-    <button
-      class="flex h-8 w-8 items-center justify-center rounded-full border border-gray-300 bg-white text-sm font-semibold text-gray-600 hover:bg-gray-100"
-      title="Data editor help"
-      aria-label="Open data editor help"
-      @click="showEditorHelp = true"
-    >
-      ?
-    </button>
+    <div class="flex items-center gap-4">
+      <button
+        class="cursor-pointer flex h-8 w-8 items-center justify-center rounded-full border border-gray-300 bg-white hover:bg-gray-100"
+        title="Reload input files"
+        @click="reloadInputFiles()"
+      >
+        <i class="fa-solid fa-rotate"></i>
+      </button>
+      <button
+        class="cursor-pointer flex h-8 w-8 items-center justify-center rounded-full border border-gray-300 bg-white text-sm font-semibold text-gray-600 hover:bg-gray-100"
+        title="Data editor help"
+        aria-label="Open data editor help"
+        @click="showEditorHelp = true"
+      >
+        ?
+      </button>
+      </div>
   </div>
   <CategoryToolbar :has-validation-issues="hasFileValidationIssues" />
 

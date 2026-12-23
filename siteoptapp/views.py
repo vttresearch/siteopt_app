@@ -8,7 +8,6 @@ import shutil
 import uuid
 import subprocess
 import time
-import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import openpyxl
@@ -22,6 +21,7 @@ from django.core.cache import cache
 from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.models import User
+from .file_events import CHANNEL, get_redis_client
 
 
 IN_CONTAINER = os.environ.get("RUNNING_IN_CONTAINER", False)
@@ -1233,7 +1233,46 @@ def save_file(client_id: str, fpath: str, filetype: str, data, meta: dict):
         return {"success": False, "error": f"[OSError] {e}"}
     except Exception as e:
         return {"success": False, "error": f"[Error] {e}"}
-    
+
+
+@login_required
+def file_events(request):
+    client_id = request.user.username
+    user_directory = get_client_work_root(client_id)
+
+    def event_stream():
+        client = get_redis_client()
+        pubsub = client.pubsub()
+        try:
+            pubsub.subscribe(CHANNEL)
+            yield ": connected\n\n"
+            while True:
+                message = pubsub.get_message(
+                    ignore_subscribe_messages=True,
+                    timeout=15,
+                )
+                if message is None:
+                    yield ": keepalive\n\n"
+                    continue
+                event = json.loads(message["data"])
+                changed_directory = Path(event["path"]).resolve()
+                if not changed_directory.is_relative_to(user_directory):
+                    continue
+                yield (
+                    "event: directory_changed\n"
+                    f"data: {json.dumps(event)}\n\n"
+                )
+        finally:
+            pubsub.close()
+            client.close()
+    response = StreamingHttpResponse(
+        event_stream(),
+        content_type="text/event-stream",
+    )
+    response["Cache-Control"] = "no-cache"
+    response["X-Accel-Buffering"] = "no"
+    return response
+
 
 def _parse_list_formula(formula1):
     """
